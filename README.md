@@ -32,11 +32,15 @@ npm run connect:setup         # Connect 固定构建依赖
 npm run connect:build         # 本仓客户端公共模块
 npm run engines:prepare       # 当前平台 WireGuard 资源，固定摘要
 npm run connect:dev           # QP Tunnel Connect 源码开发
+npm run connect:pack          # 当前平台可运行应用：Mac .app / Windows 解包目录
+npm run connect:dist          # 当前平台分发包：Mac DMG/ZIP / Windows ZIP
 npm run check:source          # 禁止生成物/引擎二进制混入源码树
 npm test
 ```
 
 `engines:prepare` 支持显式平台、架构、`--engines wireguard,mihomo` 和 `--offline`；默认只准备 WireGuard。Internal Windows 打包已接统一准备器；Connect 仍要求 Windows 官方系统 WireGuard 或 macOS 受信 Homebrew 工具，资源准备不代替驱动安装。Mihomo 仅为可选资源，不启用新代理功能。API 地址回退不等于 VPN 容灾。完整快照沿用 `desktop:bundle` / `dev:bundle`，新构建不会替换现场受保护 runtime。详细命令与验收边界见 47。
+
+Mac 开发不需要 v1 目录。旧截图的 `--source-root` 只作显式兼容入口；默认 `connect:dev` 会自动编译本仓公共模块，成品只加载包内依赖。开发、可运行应用与分发包的切换见 [docs/49](docs/49.connect-development-and-packaging.md)。打包应在目标系统、对应 Node/Electron 架构上执行；默认 Mac 产物是本机 ad-hoc 签名测试包，尚非 Developer ID 签名、公证的正式发布。
 
 ```bash
 ./scripts/manage.sh list     # 登记了哪些项目，各自迁到哪一步

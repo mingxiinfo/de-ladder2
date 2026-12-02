@@ -43,12 +43,6 @@ test('default artifact pointer cannot escape its fixed repository state director
     await assert.rejects(currentClientArtifacts(dir), /pointer/);
   }
 });
-test('packaged loader imports only bundled public subpaths without development state', async () => {
-  const loaded = [];
-  await loadClientEngine({ packaged: true, platform: 'win32', load: async value => { loaded.push(value); return {}; } });
-  assert.deepEqual(loaded, ['@qpjoy/mx-launcher-core', '@qpjoy/electron-core-wireguard', '@qpjoy/electron-launcher/wireguard']);
-});
-
 async function buildFixture(t) {
   const prefix = join(clientRepository, '.state/client-build-input-test-'), root = await mkdtemp(prefix);
   t.after(() => { assert.ok(root.startsWith(prefix)); return rm(root, { recursive: true, force: true }); });

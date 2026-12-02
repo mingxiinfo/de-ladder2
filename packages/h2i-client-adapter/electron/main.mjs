@@ -1,6 +1,6 @@
 import { app,BrowserWindow,dialog,ipcMain,session } from 'electron';
 import { fileURLToPath } from 'node:url';
-import { join,dirname,isAbsolute } from 'node:path';
+import { join,dirname } from 'node:path';
 import { mkdir,writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { loadClientEngine } from '../src/development-engine.mjs';
@@ -8,18 +8,19 @@ import { registerNativeH2iBridge } from '../src/electron.mjs';
 import { installElectronProfileTrust,applicationTrustOrigin } from '../src/transport.mjs';
 import { createWindowsNetworkHost } from '../src/windows-host.mjs';
 import { createMacNetworkHost } from '../src/macos-host.mjs';
+import { clientRuntimeMode,prepareClientUserData } from '../src/runtime-mode.mjs';
 
 const directory=dirname(fileURLToPath(import.meta.url));
-const sourceIndex=process.argv.indexOf('--source-root');
-const sourceRoot=sourceIndex<0?process.env.QP_TUNNEL_SOURCE_ROOT:process.argv[sourceIndex+1];
-if(sourceIndex>=0&&!sourceRoot)throw new Error('--source-root requires an absolute directory');
-const {core,wireguard,wireguardCore}=await loadClientEngine({sourceRoot,packaged:app.isPackaged});
+const runtimeMode=clientRuntimeMode({packaged:app.isPackaged,args:process.argv.slice(1)});
+for(const notice of runtimeMode.notices)console.log(notice);
+console.log(runtimeMode.packaged?'QP Tunnel Connect：成品模式，使用包内依赖。':runtimeMode.sourceRoot?'QP Tunnel Connect：显式旧制品兼容开发模式。':'QP Tunnel Connect：本仓源码开发模式。');
+const {core,wireguard,wireguardCore}=await loadClientEngine({sourceRoot:runtimeMode.sourceRoot,packaged:runtimeMode.packaged});
 app.setName('QP Tunnel Connect');
 // Branding must not create a second profile or bypass the existing instance lock.
-app.setPath('userData', join(app.getPath('appData'), 'QPJoy Connect'));
 if(process.platform==='win32')app.setAppUserModelId('com.qpjoy.connect');
 const smokeOutput=process.argv.find(value=>value.startsWith('--native-ui-smoke-output='))?.slice('--native-ui-smoke-output='.length);
-if(smokeOutput){if(!isAbsolute(smokeOutput))throw new Error('Smoke output must be absolute');app.setPath('userData',join(smokeOutput,'electron-data'));app.disableHardwareAcceleration();}
+app.setPath('userData',await prepareClientUserData({appData:app.getPath('appData'),...(smokeOutput!==undefined?{smokeOutput}:{})}));
+if(smokeOutput)app.disableHardwareAcceleration();
 if(!app.requestSingleInstanceLock()){app.quit();}else{
   void app.whenReady().then(async()=>{
   const window=new BrowserWindow({width:1100,height:780,minWidth:800,minHeight:620,show:false,

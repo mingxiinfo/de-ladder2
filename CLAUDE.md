@@ -4,6 +4,8 @@ de-llaaddddeerr 的第二层：Launcher v2、可选部署形态、多机运行�
 
 ## 当前第一优先级（2026-12-03）
 
+- Connect 开发与打包统一（docs/49）：默认本仓源码，不需要 v1；旧 QP_TUNNEL_SOURCE_ROOT 已忽略，只有开发命令的显式 --source-root 可读旧制品。成品按 app.isPackaged 固定包内依赖，不能切回源码或父 node_modules。connect:dev / connect:pack / connect:dist 分别为开发、当前平台应用、分发包；Electron 45.5.0、electron-builder 26.15.3 固定，独立 staging、asar:false。Mac 默认本机 ad-hoc，未完成 Developer ID/公证及 Mac 实机；不要把 Windows 测试写成 Mac 验收。dev/成品保持同一 userData、单实例锁与网络资源归属，不能并行抢接口。
+- docs/49 最终验证：529 项 Node 测试、源码守卫、7 个 Kustomize 渲染和文档检查通过；Windows 应用目录、ZIP、29 个应用文件及入口 EXE 摘要核对、独立临时 userData 的 UI/IPC 启动通过。没有导入现场账号或连接 VPN，没有升级现役服务。DNS 夹具已解决两协议排除范围导致的临时端口偶发失败，只改测试。
 - 克隆体积（docs/48）：prod 完整历史已备份到本机独立 bundle 并恢复/fsck 验证，远端 prod 分支已删除，main 历史未重写；普通完整 clone 约 2.35 MiB。需要未移植能力时读取归档，不重新建立引用旧 prod 的远端分支或标签，也不整段历史合并。归档文件只在原本机 `.state/git-archives/`，不在新 clone 中。
 - 分支整合（2026-12-03）：已按 main 的 QP Tunnel 产品与安全边界分批集成 prod `80c3a6b` 的选定 Core、Connect 地址回退、平台引擎与验收素材，见 `docs/47`；不是整体合并 prod。用户批准本仓 `architecture/mx-launcher` 为唯一选定 Core 维护来源，`source-origin.json` 登记 206 个导入文件；Core 默认从本仓构建。既有受保护 runtime、现场配置与远端服务不随源码集成自动更新。最终回归和制品结果未登记前不得称全部通过。
 - 平台引擎统一由 `scripts/prepare-client-engines.mjs` 与 `inventory/client-engine-artifacts.json` 准备：五平台、10 个固定 npm 包，Mihomo 包 `0.1.6`、WireGuard 包 `0.1.2`，28 个原始资源与固定 prod 字节摘要一致；不是五平台执行验收。默认仅当前平台 WireGuard，显式选择才准备 Mihomo；沿用 os/cpu、resources 与 Electron extraResources 契约，构建时准备、运行时离线，缓存和二进制不入 Git。API 地址回退不是 VPN 换站；Docker/K8s/HA 与 macOS 真实跨机 H2I 仍是后续。

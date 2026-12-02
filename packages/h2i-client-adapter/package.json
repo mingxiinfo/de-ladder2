@@ -8,10 +8,14 @@
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "build": "node scripts/build-engines.mjs"
+    "build": "node scripts/build-engines.mjs",
+    "dev": "node scripts/dev.mjs",
+    "pack": "node scripts/package-client.mjs --dir",
+    "dist": "node scripts/package-client.mjs"
   },
   "devDependencies": {
     "@types/node": "22.10.7",
+    "electron-builder": "26.15.3",
     "typescript": "5.7.3"
   },
   "exports": {

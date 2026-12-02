@@ -1,23 +1,37 @@
 # QP Tunnel Connect · Native H2I 客户端
 
-状态：2026-12-03，已有独立客户端界面、导入、本地账号 SDK 登录、MinCave 应用/设备访问、Windows 管理员 GUI 的独立 WG/NRPT 执行器，以及 macOS 开发执行器。macOS 目前通过 Windows 上的命令、归属边界与状态 fixture 检查，尚未在真实 Mac 完成联网验收；没有安装常驻客户端 helper。
+状态：2026-12-03，已有独立客户端界面、导入、本地账号 SDK 登录、MinCave 应用/设备访问、Windows 管理员 GUI 的独立 WG/NRPT 执行器，以及 macOS 执行器。本轮统一开发、应用打包和分发打包入口；Windows 应用目录、ZIP 和独立 UI/IPC 启动实测通过。macOS 目前通过 Windows 上的命令、归属边界与状态 fixture 检查，真实 Mac 的应用包、签名和跨机联网尚待验收；没有安装常驻客户端 helper。当前说明见 [docs/49](../../docs/49.connect-development-and-packaging.md)。
 
 本包默认从本仓 `architecture/mx-launcher/` 编译 `launcher-core`、`electron-core-wireguard` 和最小 `electron-launcher/wireguard` 公开模块，复用 enrollment、snapshot 与 WireGuard 契约；不启动旧版 `main-runtime.cjs`。Windows/macOS 网络操作继续由本包独立执行器控制。界面与品牌保持 QP Tunnel Connect。源码来自固定 prod 提交，各最小包的 `SOURCE.md` 记录来源和收窄范围；没有引入旧客户端主进程或多平台引擎二进制。
 
 ## 运行
 
-同一仓库可直接开发启动，界面和适配层无需重新打包：
+clone 本仓即可开发和打包，不需要旧 v1 目录。使用 Node.js `22.12+`，从仓库根目录先安装当前平台依赖：
 
 ```sh
 npm run setup:desktop
 npm run connect:setup
-npm run connect:build
-npm run connect:dev
 ```
 
-`connect:setup` 按固定 lock 安装 TypeScript 与 Node 类型；`connect:build` 只编译三份公开源码，不执行旧项目的 install/prepack 脚本，也不安装系统网络。输出在 `.state/client-engines/`：源码输入与编译器记录摘要，完整输出逐文件核验后才更新 current 指针。`connect:dev` 会检查并构建本仓制品，相同输入复用已校验的结果；缺文件、重定向或摘要改变时拒绝加载。生成的三包包含独立 `node_modules` 闭包，可移动，不依赖外部工作区。
+日常使用三条命令：
 
-兼容旧制品时仍可显式传 `--source-root <旧 v1 的绝对路径>`，或设置 `QP_TUNNEL_SOURCE_ROOT`。该模式只读导入 v1 已构建的公共包，不构建或修改 v1。默认开发无需该参数；请清除遗留环境变量后使用本仓来源。`setup:desktop` 安装当前操作系统的 Electron；切换系统时不要沿用另一系统的 `node_modules`，Windows EXE 不能作为 Mac 运行时。
+```sh
+npm run connect:dev    # 自动构建本仓公共模块，直接开发运行
+npm run connect:pack   # 当前平台/架构应用目录：Mac .app / Windows unpacked
+npm run connect:dist   # 当前平台/架构分发：Mac DMG+zip / Windows zip
+```
+
+`setup:desktop` 安装当前操作系统的 Electron `45.5.0`；`connect:setup` 按固定 lock、`--ignore-scripts` 安装 TypeScript、Node 类型和 electron-builder `26.15.3`，不运行依赖生命周期脚本。切换系统时不要沿用另一系统的 `node_modules`，Windows EXE 不能作为 Mac 运行时。
+
+`connect:build` 仍可单独执行，只编译三份公开源码，不执行旧项目的 install/prepack 脚本，也不安装系统网络。输出在 `.state/client-engines/`：源码输入与编译器记录摘要，完整输出逐文件核验后才更新 current 指针。`connect:dev` 已自动执行这一检查与构建，相同输入复用已校验的结果；缺文件、重定向或摘要改变时拒绝加载。生成的三包包含独立 `node_modules` 闭包，可移动，不依赖外部工作区。
+
+旧截图中的 `--source-root` 不再是必填项。只有显式执行 `npm run connect:dev -- --source-root <旧v1绝对路径>` 才进入只读兼容模式，不构建或修改 v1。遗留 `QP_TUNNEL_SOURCE_ROOT` 环境变量会被忽略并提示；成品无论收到该变量或 `--source-root`，始终只加载包内公共依赖。
+
+打包共用 `scripts/package-client.mjs` 的独立 staging，不通过改写 package.json/lock 切换 local/npm。产物放在本仓 `dist/` 新目录，路径由命令输出；Mac 在 Mac 上构建本机架构，不默认生成 universal 包。`.app` 自带 Electron 和公共依赖，运行不需要源码仓库、v1 或单独安装 Node。默认 ad-hoc 本机签名，不是 Developer ID 签名/公证发布；Mac 实际构建结果仍待实机验证。
+
+本轮使用 `asar: false` 的 `Resources/app` 文件布局，全部包内公共依赖先完成真实路径、普通文件及闭包校验，再从明确文件地址导入；缺失不回退到父目录 `node_modules`。不引入 v1 的 ASAR 热更新或外部源码运行模式。
+
+开发和成品共用 `QPJoy Connect` userData、单实例锁与部署级网络归属；切换前正常退出当前进程，不复制安装身份来并行接管同一隧道。首次启动会先创建并校验目录，再设置 Electron userData，不改系统 appData 权限。
 
 Mac 的联网依赖：
 
@@ -34,20 +48,18 @@ npm run connect:dev
 
 Mac 的安装身份和 WG 密钥保存在 Electron 用户目录 `native-network/qph-<hash>/installation.json`，目录 0700、文件 0600；不保存账号密码、SDK token 或租约 capability。特权文件在 `/Library/Application Support/QPTunnelConnect/qph-<hash>`，隧道独立命名，DNS 只写 `/etc/resolver/<导入域名>`（实际路径 `/private/etc/resolver`）。已有同域/上下级 resolver 或重叠路由会阻止连接，不替换全局 DNS、默认路由或其他 VPN。恢复检查配置摘要、root 归属、真实接口公钥和 resolver 全文，拒绝删除被其他程序改过的资源。旧客户端进程还活着时不接管其锁。
 
-Mac 验收需在独立机器实际完成：连接授权→握手/目标路由/系统 split DNS→访问授权应用→断开授权→resolver 与隧道消失；还需验证取消授权、异常退出后的显式清理，以及与现有 VPN 的冲突提示。当前交付为开发运行入口，尚无 Mac 签名、公证或安装包。
+Mac 验收需在独立机器实际完成：开发启动→`.app`/DMG/zip 构建与无源码环境运行→连接授权→握手/目标路由/系统 split DNS→访问授权应用→断开授权→resolver 与隧道消失；还需验证取消授权、异常退出后的显式清理，以及与现有 VPN 的冲突提示。新增打包入口不等于已有 Mac 制品、签名或联网验收。`engines:prepare` 的资源缓存不代替受信系统工具；Mihomo 仍为可选资源，不启用新代理功能。
 
 ```powershell
 node --test packages/h2i-client-adapter/test/*.test.mjs
-node packages/h2i-client-adapter/scripts/build-overlay.mjs --electron-dir <已校验Electron目录> --rcedit <rcedit.exe路径>
+npm run connect:pack
 ```
 
 运行结果中的 `QP Tunnel Connect.exe`。在 QP Tunnel Internal 导出 JSON 连接资料，通过客户端“导入连接资料”选择；核对入口和 CA 指纹后使用本地账号登录。初期管理操作不开放，管理员账号仍可正常读取授权应用。当前导入资料只保存在进程内存，重启需重新导入；密码、SDK token、lease capability 不向渲染进程返回或写盘。
 
 Windows 首期联网需要管理员启动 GUI，并已将官方 WireGuard 安装到 `C:\Program Files\WireGuard`。客户端核对二进制 Authenticode 签名和目录权限；非管理员给出重启说明，不自动提权。点击“连接内网”后核对该部署与 DNS 范围，只有 SDK 授权、snapshot 校验和 Domestic peer 实际应用通过后才执行本机网络变更。
 
-构建默认编译本仓源码，再复制明确列出的公开制品。输出在本仓 `dist/`，包含自带 Electron、三包依赖和 `client-build-manifest.json`；清单记录编译输入摘要、引擎清单摘要和最终文件 SHA256。显式旧 `--source-root` 模式仍只复制选定制品，清单不宣称旧工作树干净或 dist 与源码等价。Windows 包不能直接作为 macOS 包使用。
-
-`--rcedit` 仅修改新产物的 EXE 图标和产品信息，再计算最终文件摘要；输入 Electron 目录保持只读。未提供 `--electron-dir` 时默认使用本仓 `launcher-desktop` 安装的 Electron；只有显式旧 source-root 模式使用 v1 的 Electron。实际版本和 PE 品牌处理结果记在 manifest，当前产物未签名。
+构建默认编译本仓源码，再复制明确列出的公开制品，不复制运行配置、账号或私钥。Windows 包不能直接作为 macOS 包使用。旧 `build-overlay.mjs` 保留为历史 Windows 制品工具，不是当前三命令入口，也不能用来证明 Mac 打包成功。
 
 连接资料 schema 为服务端 `nativeH2iClientProfile(runtime)` 的输出，并包含 `trust.caPem`（公共 CA）、`trust.caFingerprint`、`network` 范围。也可通过 `importClientProfileFiles(profileFile, caFile)` 显式指定独立公共 CA 文件。导入是对可信管理员资料的本地信任决策，不是文件签名验证。
 
