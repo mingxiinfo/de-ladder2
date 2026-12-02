@@ -4,10 +4,11 @@ de-llaaddddeerr 的第二层：**Launcher v2、可选部署形态与多机运行
 
 当前第一优先级是 Launcher 和 MX-H2I / MinCave：先完善 1 Linux Domestic + 1 Internal 的安装、H2I 内网与应用访问，Internal 覆盖 Linux 原生/Docker、Windows/macOS 原生；由无公网的 Internal 经 SSH 推送 Domestic，再主动建立隧道。顺序为 P0 契约与复用准备 → P1 完整跳板 → P2 堡垒机 → P3 多机负载与容灾 → P4 可选 Kubernetes。单节点断线恢复、备份与升级属于 P1。mx-rig、DataPort、Hub、mx-pay 等业务迁移暂缓。
 
-**现在的状态（2026-12-02）：产品展示名称为 QP Tunnel Internal / QP Tunnel Connect，Electron 与网页共用三步安装、概览和高级设置。Windows 支持安装时申请 UAC、系统加密保存 SSH 密码，首次登录密码为 8–128 位，详见 [docs/40](docs/40.qp-tunnel-elevation-and-credentials.md)。已接通本机 Core/Identity/PostgreSQL 准备与启停、站点部署任务和 H2I 连接资料导出；Windows 本机数据库、HTTPS、H2I 注册/快照及撤权已有实测。真实公网 Linux、完整隧道和三系统安装仍待验收，服务器信息由用户在本机控制台填写。开发与 DNS 共存见 [docs/37](docs/37.source-development-and-runtime-snapshots.md)，P0/P1 门槛见 [docs/33](docs/33.p0-p1-jump-access-task-breakdown.md)。**
+**现在的状态（2026-12-03）：产品为 QP Tunnel Internal / QP Tunnel Connect，Electron 与网页共用安装、概览和服务配置。本轮按 main 主线选取 prod `80c3a6b` 的 Core、客户端地址回退、平台引擎与验收素材，已实施分批代码集成；Core 默认从本仓构建，不再依赖外部 v1 工作区，见 [docs/47](docs/47.main-prod-integration.md)。没有整体合并 prod，也不自动更新已安装服务。此前 Windows/Domestic 的站点隧道、公网 HTTPS、服务映射及 H2I 账号/租约/撤权已有实测，见 [docs/45](docs/45.gateway-service-management-and-client-dev.md)；本轮 501 项自动化、隔离 Core/Identity 和 Windows 制品完整性检查通过，macOS 真实跨机 H2I、三系统完整安装、Docker/K8s 与多机高可用仍未验收。P0/P1 门槛见 [docs/33](docs/33.p0-p1-jump-access-task-breakdown.md)。**
 
 ## 从哪看起
 
+- 本轮集成：[docs/47](docs/47.main-prod-integration.md)。唯一 Core 来源、统一构建命令、平台引擎摘要与许可证；[docs/46](docs/46.main-prod-unification-review.md) 保留分支审计历史。
 - 向导恢复与配置：[docs/39](docs/39.setup-resume-and-installation-idempotency.md)。同一状态目录恢复非密码草稿与安装进度，重新设置保留高级参数；配置、任务和向导分别保存。
 - 日志与诊断：[docs/41](docs/41.installation-logs-and-diagnostics.md)。安装页和高级设置可查看安装/运行日志并导出脱敏 JSON，安装中仍可使用；记录本次公网 AppArmor 失败原因及安装器修复。
 - 当前执行计划：[docs/33](docs/33.p0-p1-jump-access-task-breakdown.md)：6 项 P0、18 项 P1，逐项列出依赖、复用来源与验收；先跳板，再堡垒机，后多机。
@@ -18,6 +19,23 @@ de-llaaddddeerr 的第二层：**Launcher v2、可选部署形态与多机运行
 - 成品交付：[docs/32](docs/32.native-internal-package-address-and-dns.md)：公网 IP 首次部署、后续改域名/配置、原生后台服务与 H2I DNS 迁移。
 - 图册：[docs/atlas/index.html](docs/atlas/index.html)，用浏览器打开。
 - 仓库管理入口：`./scripts/manage.sh help`；本机引导也可直接用 Node CLI，Windows 不要求 Bash。
+
+Node.js `22.12+`。Internal 与 Connect 使用同一份本仓 Core 公共模块；首次安装依赖和准备平台引擎可能联网，成品运行不从 npm 临时下载引擎。
+
+```sh
+npm run setup                 # Internal 运行依赖
+npm run core:build            # 本仓 Core/Identity 独立制品；需 pnpm
+npm run setup:desktop         # 当前系统 Electron
+npm run desktop:dev           # QP Tunnel Internal 源码开发
+npm run connect:setup         # Connect 固定构建依赖
+npm run connect:build         # 本仓客户端公共模块
+npm run engines:prepare       # 当前平台 WireGuard 资源，固定摘要
+npm run connect:dev           # QP Tunnel Connect 源码开发
+npm run check:source          # 禁止生成物/引擎二进制混入源码树
+npm test
+```
+
+`engines:prepare` 支持显式平台、架构、`--engines wireguard,mihomo` 和 `--offline`；默认只准备 WireGuard。Internal Windows 打包已接统一准备器；Connect 仍要求 Windows 官方系统 WireGuard 或 macOS 受信 Homebrew 工具，资源准备不代替驱动安装。Mihomo 仅为可选资源，不启用新代理功能。API 地址回退不等于 VPN 容灾。完整快照沿用 `desktop:bundle` / `dev:bundle`，新构建不会替换现场受保护 runtime。详细命令与验收边界见 47。
 
 ```bash
 ./scripts/manage.sh list     # 登记了哪些项目，各自迁到哪一步
@@ -35,14 +53,18 @@ de-llaaddddeerr 的第二层：**Launcher v2、可选部署形态与多机运行
 | `docs/` | 编号文档 `NN.xxx.md`，新决策新增一篇 |
 | `docs/atlas/` | 图册：Archify 的源文件和生成的 HTML |
 | `inventory/` | 历史主机/项目登记与 Launcher 复用来源清单；新部署信息在本机控制台填写，不要求预登记 |
+| `architecture/mx-launcher/` | 用户批准维护的唯一 Launcher Core、Identity、migrations 与选定客户端公共源码；来源登记在 `source-origin.json` |
 | `infra/k8s/` | 新集群的清单：kubeadm 配置、两个网关、数据库 |
 | `infra/nginx/` | 边缘和宿主机 Nginx 的样板 |
 | `templates/project/` | 一个项目接入集群的完整样板 |
-| `services/` | L2 自己负责的服务的部署清单：迁过来的 MX 项目和平台服务（现在是空的）。结构借鉴 mx-base |
+| `services/` | 可选集群验收素材；当前有仅挂 internal Gateway 的 sample，不参与原生安装 |
 | `projects/` | 别人的业务项目的部署清单（现在是空的） |
 | `console/` | Neon Void 界面库与控制台说明；当前本机引导页面位于 `packages/launcher-bootstrap/ui/` |
 | `packages/launcher-bootstrap/` | 配置、计划、只读预检、本机 Web 控制台、持久检查记录与 Windows 便携预览 |
 | `packages/launcher-desktop/` | QP Tunnel Internal Electron 窗口、托盘及独立 Node 安装后台 |
+| `packages/launcher-runtime/` | 原生 Core/Identity/PG、服务网关与站点执行适配；保留现有配置和授权边界 |
+| `packages/h2i-client-adapter/` | QP Tunnel Connect、本地账号、固定 CA、API 地址回退与平台网络适配 |
+| `scripts/prepare-client-engines.mjs` | 按版本和摘要准备目标平台 npm 引擎资源，缓存不进 Git |
 | `scripts/roles/` | 各角色的机器准备脚本（只有约定） |
 | `scripts/manage.sh` | 统一入口 |
 

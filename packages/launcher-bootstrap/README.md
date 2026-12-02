@@ -42,17 +42,18 @@ npm test
 npm run verify:package
 npm run dev:bundle
 node packages/launcher-bootstrap/scripts/fetch-windows-runtime.mjs
-node packages/launcher-bootstrap/scripts/build-core.mjs --source-root <v1仓库目录>
-npm run build:windows -- --core-dir <独立Core目录> --postgres-dir <PostgreSQL目录> --v1-root <v1仓库目录>
+npm run core:build
+npm run engines:prepare -- --platform win32 --arch x64
+npm run build:windows -- --core-dir <独立Core目录> --postgres-dir <PostgreSQL目录>
 ```
 
 `npm run dev` 用当前源码开发界面及本机临时运行服务，默认不开放完整常驻安装。要验证包含最新后台代码的完整安装，使用 `npm run dev:bundle`：它先核对运行组件基线，在 `.state/launcher-dev/bundles/` 创建独立目录，将当前 bootstrap、runtime、依赖、UI 和公共样式复制进去，重新生成完整性清单，再从该快照启动 UI、API 和后台编排。这个步骤不生成 ZIP，也不会安装网络驱动或系统服务；具体安装仍由控制台的明确操作触发。可用 `npm run dev:bundle -- --runtime-bundle <同平台清单.json>` 指定组件基线。
 
 开发快照是创建时的后台代码。改动后台源码后重新执行 `dev:bundle`，才能把新代码带入下一次安装；只运行 `dev` 或刷新网页不会替换 Program Files 等保护目录里正在运行的服务。已有系统服务保持原版本，遇到内容不同的安装目录会阻止覆盖，不通过开发命令静默升级。常驻服务升级和真实公网 H2I 验收仍须单独完成。
 
-`verify:package` 只读校验，不启动服务；也接受 `-- --runtime-bundle <清单.json>`。它证明文件与清单一致，不证明系统服务安装、远端部署或公网连通。`build:windows` 转发现有 Windows 打包脚本，仍需提供已经校验的 Core、PostgreSQL 及 v1 只读来源。
+`verify:package` 只读校验，不启动服务；也接受 `-- --runtime-bundle <清单.json>`。它证明文件与清单一致，不证明系统服务安装、远端部署或公网连通。`build:windows` 需要已经校验的 Core 和 PostgreSQL，自动准备本平台 WireGuard；有完整缓存时可加 `--engine-offline`。`--v1-root` 仅作为可选的旧资源只读导入来源。
 
-构建只读 v1，使用固定依赖和来源摘要；独立包包含 Node、Core/Identity、PostgreSQL、CoreDNS、WireGuard、OpenVPN 官方 MSI、WinSW 和许可证。下载来源和摘要见 `inventory/launcher-runtime-artifacts.json`。输出为 `dist/launcher-internal-win32-x64-*/`、ZIP 和 SHA256。开发包尚未签名。
+Core 默认构建本仓 `architecture/mx-launcher` 的统一源码，使用固定依赖和来源摘要，不要求外部 v1 仓库；独立包包含 Node、Core/Identity、PostgreSQL、CoreDNS、WireGuard、OpenVPN 官方 MSI、WinSW 和许可证。运行组件来源见 `inventory/launcher-runtime-artifacts.json`，分平台引擎来源见 `inventory/client-engine-artifacts.json`。源码仓库不提交这些二进制。输出为 `dist/launcher-internal-win32-x64-*/`、ZIP 和 SHA256。开发包尚未签名。统一策略见 [docs/47](../../docs/47.main-prod-integration.md)。
 
 首条实现路线为 Windows native + Debian/Ubuntu Domestic、IPv4 或域名、部署专属 CA、managed PG 与 Internal 本机服务。连接协议指 Internal ↔ Domestic 回传，可按安装包实际能力选择 WireGuard 或 OpenVPN；外部 MinCave/H2I 客户端仍使用 WireGuard。OpenVPN 的制品和执行能力未就绪时，界面不开放该选项。Linux/macOS Internal 和 Docker 配置契约已有，对应分发与实机矩阵仍需完成。LAN 转发、域名迁移和证书续期不能仅凭 profile 可保存推断已经实现。
 

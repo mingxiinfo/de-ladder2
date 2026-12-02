@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "kind": "source-integration-provenance",
+  "date": "2026-12-03",
+  "baselineMain": "d26a74144df4045506ff6bfbfbee53a0236c305b",
+  "sourceProd": "80c3a6b65e48c10eb29d284d477c2f5d32c77dd9",
+  "strategy": "selected-source-import-no-prod-history-merge",
+  "products": {
+    "internal": "QP Tunnel Internal",
+    "client": "QP Tunnel Connect",
+    "core": "architecture/mx-launcher/server",
+    "sdk": "architecture/mx-launcher/packages/launcher-core"
+  },
+  "configurationAuthorities": {
+    "installation": "packages/launcher-bootstrap/src/profile.mjs",
+    "services": "packages/launcher-runtime/src/service-manager.mjs",
+    "clientProfile": "packages/h2i-client-adapter/src/profile.mjs",
+    "engineArtifacts": "inventory/client-engine-artifacts.json"
+  },
+  "sourceManifests": [
+    "architecture/mx-launcher/source-origin.json",
+    "architecture/mx-launcher/electron-plugin/packages/electron-core-wireguard/SOURCE.md",
+    "architecture/mx-launcher/packages/electron-launcher/SOURCE.md"
+  ],
+  "independentTools": {
+    "originalFiles": [
+      {
+        "path": "services/sample/deploy/k8s/base/app.yaml",
+        "sha256": "aad1a3618b2a9999dc70b366b73c6d22fb93e7616f62c26b4519157a1099b895"
+      },
+      {
+        "path": "services/sample/deploy/k8s/base/kustomization.yaml",
+        "sha256": "f1632632bafdcd732c502bec426664b0b66856902ff0941ad5eadccb8d2a20d0"
+      },
+      {
+        "path": "services/sample/deploy/k8s/base/nginx.conf",
+        "sha256": "b9b79ac13e325b3902fccb81d54816910aa30243f6c2559973cd286281cfe321"
+      },
+      {
+        "path": "services/sample/deploy/k8s/base/route.yaml",
+        "sha256": "5fa4de091534150c16fe5158271c56402248ab766bd14a271ad5c7aad2193ee6"
+      },
+      {
+        "path": "services/sample/deploy/k8s/overlays/production/kustomization.yaml",
+        "sha256": "42c2683a135de91cd4fe4fc75f85f44b4e54eead33c530511c7743b3c35f3fef"
+      },
+      {
+        "path": "services/sample/deploy/k8s/platform/namespace.yaml",
+        "sha256": "33b30de9235e5110d8e61548e80bbd6b61aba3e529a41e33bd282c995fb326b1"
+      },
+      {
+        "path": "scripts/loadtest/http.js",
+        "sha256": "e6d520a8aa9974af803197497b39191375c37ab02015252361d67eee5018328b"
+      }
+    ],
+    "adaptations": [
+      "Sample route defaults to internal Gateway only; no automatic deployment.",
+      "k6 requires explicit target, rate and duration; no live load test in check."
+    ]
+  },
+  "excluded": [
+    "Tracked engine binaries and generated reports",
+    "Legacy MinCave product main/preload and alternate client UI",
+    "prod host inventory and installation state",
+    "prod public edge template and Kubernetes-specific relay controller",
+    "Automatic service/database/network upgrades"
+  ],
+  "compatibility": [
+    "Existing protocol identifiers and native service identities unchanged",
+    "Legacy Core source manifests remain verifiable",
+    "Windows production service is not replaced by development builds"
+  ]
+}

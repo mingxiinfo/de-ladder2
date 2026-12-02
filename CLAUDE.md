@@ -1,10 +1,12 @@
 # de-ladder2
 
-de-llaaddddeerr 的第二层：Launcher v2、可选部署形态、多机运行平台与知识库。最新内置网关、服务映射、账号恢复与 Mac 开发入口在 `docs/45`；公网入口排障在 `docs/44`，Windows 服务探针耗时、进度与授权程序在 `docs/43`，管理员本机预检与安装重试在 `docs/42`，安装日志、诊断导出及公网故障在 `docs/41`，QP Tunnel 改名、Windows 提权和密码保存在 `docs/40`，向导恢复与幂等性在 `docs/39`，产品入口在 `docs/38`，开发与 DNS 端口在 `docs/37`，安装协议在 `docs/36`，原生服务边界在 `docs/35`，执行计划在 `docs/33`，不需要用户重新描述。
+de-llaaddddeerr 的第二层：Launcher v2、可选部署形态、多机运行平台与知识库。最新 main/prod 分批集成、统一 Core 来源和构建入口在 `docs/47`；`docs/46` 是已采纳选定建议的历史审计。内置网关、服务映射、账号恢复与 Mac 开发入口在 `docs/45`；公网入口排障在 `docs/44`，Windows 服务探针耗时、进度与授权程序在 `docs/43`，管理员本机预检与安装重试在 `docs/42`，安装日志、诊断导出及公网故障在 `docs/41`，QP Tunnel 改名、Windows 提权和密码保存在 `docs/40`，向导恢复与幂等性在 `docs/39`，产品入口在 `docs/38`，开发与 DNS 端口在 `docs/37`，安装协议在 `docs/36`，原生服务边界在 `docs/35`，执行计划在 `docs/33`，不需要用户重新描述。
 
-## 当前第一优先级（2026-12-02）
+## 当前第一优先级（2026-12-03）
 
-- 分支整合（2026-12-03）：`main=d26a741` 与 `prod=80c3a6b` 的审计见 `docs/46`。本轮只完成分析和模拟，没有导入 prod 代码。建议以 main 的 QP Tunnel 产品与安全边界为主线，按能力移植 prod；统一 Core 来源、文档编号与制品之前，不整支覆盖。prod 的“迁入源码”与本文件旧约束有策略分歧，46 的方案仍是待采纳建议，不能因另一分支文档编号更大自动改写本机路线。
+- 分支整合（2026-12-03）：已按 main 的 QP Tunnel 产品与安全边界分批集成 prod `80c3a6b` 的选定 Core、Connect 地址回退、平台引擎与验收素材，见 `docs/47`；不是整体合并 prod。用户批准本仓 `architecture/mx-launcher` 为唯一选定 Core 维护来源，`source-origin.json` 登记 206 个导入文件；Core 默认从本仓构建。既有受保护 runtime、现场配置与远端服务不随源码集成自动更新。最终回归和制品结果未登记前不得称全部通过。
+- 平台引擎统一由 `scripts/prepare-client-engines.mjs` 与 `inventory/client-engine-artifacts.json` 准备：五平台、10 个固定 npm 包，Mihomo 包 `0.1.6`、WireGuard 包 `0.1.2`，28 个原始资源与固定 prod 字节摘要一致；不是五平台执行验收。默认仅当前平台 WireGuard，显式选择才准备 Mihomo；沿用 os/cpu、resources 与 Electron extraResources 契约，构建时准备、运行时离线，缓存和二进制不入 Git。API 地址回退不是 VPN 换站；Docker/K8s/HA 与 macOS 真实跨机 H2I 仍是后续。
+- Internal Windows 打包已接入统一 WireGuard 准备器，v1 来源路径可选；本轮 501 项自动化、隔离 PG/Core/Identity smoke、Internal 包 11,867 文件和 Connect 包 106 文件校验通过，详见 docs/47。现役服务运行账号、启动方式和保护路径保持不变，未执行现场升级。Connect 仍要求受信系统 WireGuard / Homebrew 工具，准备资源不是自动安装客户端驱动。Mihomo 仅为可选资源，本轮未启用代理、订阅或出站功能。
 - 先做 Launcher 与 MX-H2I / MinCave，mx-rig、DataPort、Hub、mx-pay 等迁移暂缓。旧文档“Launcher 最后”“先建 K8s”的近期顺序已被 `docs/30` 取代。
 - 阶段顺序以 `docs/33` 为准：P0 契约与复用准备 → P1 完整跳板 → P2 堡垒机 → P3 多机负载与容灾 → P4 可选 Kubernetes。P0/P1 已拆成 24 项任务，已有部分实现产物，均未整体完成。`packages/launcher-bootstrap/` 已有 Neon Void 控制台、持久任务、本机服务操作与站点部署入口；`packages/launcher-runtime/` 已通过 Windows 真 PG/Core/Identity、HTTPS H2I 注册/快照、MinCave 本地会话与撤权测试。当前 Windows + Domestic 已有站点隧道与公网 HTTPS 实测（`docs/44`），不能据此宣称外部 H2I 或三平台验收完成。
 - 用户最新确认：公网 Linux Domestic 信息在包启动后的控制台输入，无需先提交或预登记 inventory；当前 Windows 优先。SharedAccess UDP 53 保留，新配置改用 Internal DNS 15353，本机共存已测，Domestic DNS 转换与外部 H2I 仍待验收。产品采用 QP Tunnel Internal / QP Tunnel Connect，Windows 安装时申请 UAC、默认加密保存 SSH 密码，详见 `docs/40`。
@@ -12,13 +14,13 @@ de-llaaddddeerr 的第二层：Launcher v2、可选部署形态、多机运行�
 - Windows 服务目录检查与 QP Tunnel helper 已完成实际只读验证和全检查，见 `docs/43`。用户已安装并放行云端 TCP 443/UDP 51828，本轮现场修复 Nginx 的 IP 回源证书名称问题，公网管理页、身份发现及真实隧道回环已通过，见 `docs/44`；外部 H2I 登录与业务访问仍待验收。SSH 同步和本机 DNS 不能独立证明隧道健康；新版概览使用真实回源检查并展示只读端口对照。限定的 Nginx 修复维护操作保留旧 release，仅重载 Nginx，已验证重复执行；它不是通用应用发布 API。用户确认应用可选择仅 H2I 访问或经 Domestic 公网直接访问；内置网关、可编辑服务端口及启停已实现，共用 Internal 配置并同步 Domestic，现场结果与独立 Mac 开发入口见 docs/45。支持本机 loopback HTTP/TCP/UDP 服务，不开放任意路由或命令。
 - 用户已确认：首期沿用 H2I 访问内网和 Web 应用；固定 1 台公网 Linux Domestic + 1 台无公网 Internal，Internal 分别覆盖 Linux/Windows/macOS，后两者是完整原生服务端。单节点断线重连、重启/升级/备份恢复属于 P1；SSH/RDP 堡垒管理在跳板之后、多机之前。P1 不以前置双 API、2D2I 或数据库自动切主扩大范围。
 - Linux 原生与 Docker、Windows/macOS 原生均为目标，Kubernetes 是后续可选交付形态，不是必需依赖。HTTP、网络通道、数据库和执行任务的容灾分别验证。
-- v1 参照路径：`E:/world/workspace/qpjoy/claude-de-llaaddddeerr/electron-dock/mx-launcher`。来源清单在 `inventory/launcher-reuse.json`；当前 v2 引导代码不代表已迁入完整 v1 业务模块。v1 仍只读参照，不因本仓库编码而修改或部署 v1。
+- v1 参照路径：`E:/world/workspace/qpjoy/claude-de-llaaddddeerr/electron-dock/mx-launcher`。历史来源清单在 `inventory/launcher-reuse.json`；当前本仓 Core 来源以 `architecture/mx-launcher/source-origin.json` 和构建 manifest 为准。没有迁入完整旧客户端或所有 v1 业务。v1 仍只读参照，不因本仓库编码而修改或部署 v1。
 - 安装设计见 `docs/31`：Internal 本机先运行 Windows/macOS 图形安装器或 Linux 问答 CLI，由 Internal 经 SSH 向 Domestic Linux 推送安装，再主动建隧道供外部访问。Internal 不要求公网 IP 或 SSH 入站。正式 Web 控制台与安装器共用计划/执行器，复用 `electron-plugin/packages/tunnel-cli`；运行方式（原生/Docker/K8s）与单机/多机拓扑分开选择。
 - 成品交付见 `docs/32`：首次安装允许 Domestic 公网 IP，不强制公网域名；SSH、隧道、HTTPS 入口、issuer、内网 DNS 独立配置。后续修改走计划/应用/验证；Electron 管理界面与系统托管后台分离；迁移 K8s 内应用运行单元和数据，保留 H2I split DNS/NRPT 能力。
 
 ## 开始任何工作之前
 
-- 涉及 prod 合并时先读 `docs/46`；它记录固定提交、真实合并冲突和大文件范围，且明确哪些能力尚未实测或合入。
+- 涉及集成、Core 或客户端构建先读 `docs/47`；固定提交、模拟合并冲突和大文件历史看 `docs/46`。禁止整体覆盖 main 原生入口、旧约束和同号文档；本次范围外的 relay、现场 inventory、完整集群初始化和旧完整客户端未启用。
 - 接着上次做：先读 `docs/45`（内置网关、共享服务配置、显式升级与独立 Mac 验收），再读 `docs/44`（公网与隧道排障、端口和应用网关边界）、`docs/43`（Windows 服务探针、进度与授权程序）、`docs/42`（管理员本机预检与重试）、`docs/41`（日志、诊断与公网故障）、`docs/40`（QP Tunnel、UAC 与加密凭据）、`docs/39`（恢复、配置与幂等性）、`docs/38`（桌面产品入口）、`docs/37`（npm 与 DNS），再读 `docs/36`、`docs/35`（安装协议与原生服务边界）及 `docs/33`（任务依赖与验收）；按需读 30/31/32 的架构和设计。`docs/29` 是旧进度快照。30/31 的旧 P2/P3 顺序和 P1 双 API 前置验证已被 33 取代；33 原先 Linux-first 的近期顺序由 34 更新。
 - 读 `docs/README.md` 找到相关文档。两处说法不一致时以编号大的为准；建议、待确认和已实现必须区分。
 - 历史机器/项目登记在 `inventory/hosts.yaml` 和 `inventory/projects.yaml`，标着"待确认"的字段不是事实。新 Launcher 部署配置和检查记录由本机引导状态保存，不要求写入 inventory；不要把真实主机资料或凭据提交到源码清单。
@@ -29,7 +31,7 @@ de-llaaddddeerr 的第二层：Launcher v2、可选部署形态、多机运行�
 - **任何改动不得影响 MX-H2I 现有用户登录和现有联网。** Launcher v2 优先研发与隔离验证，现役 s1 的切换需单独兼容和回退计划；不因新优先级直接修改 s1 的端口、地址或防火墙。
 - mx-pay 保持独立：专用数据库、独立发布。
 - 不删旧数据。迁移只复制；任何脚本都不提供自动删除旧数据的命令。
-- 本工程不拷贝 L1 的业务源码，只在 `inventory/projects.yaml` 登记并引用路径（`docs/02`）。唯一的例外是界面库 `console/ui-design/`，用户要求拷来随本工程演变（`console/README.md`）。不要修改 L1 仓库、部署仓、外部项目，除非用户明确要求。
+- 本工程通常只登记并引用 L1/外部业务路径（`docs/02`）。用户已明确批准两项例外：界面库 `console/ui-design/`；本轮选定的 `architecture/mx-launcher/` Core、Identity、migrations、管理静态源码及客户端公共模块（`docs/47`）。后者是本仓唯一核心来源，导入记录与后续补丁可追溯，不扩大为其他业务或旧完整客户端的任意复制授权。不要修改 L1 仓库、部署仓、外部项目，除非用户明确要求。
 
 ## 术语
 
@@ -45,7 +47,7 @@ L1 = 现有的单机部署与 v1 参考实现。L2 = 本工程的新平台，支
 
 ## 命令
 
-仓库管理走 `./scripts/manage.sh`（`help` 看全部）；Launcher 引导可用 `./scripts/manage.sh launcher` 或直接运行 `node packages/launcher-bootstrap/src/cli.mjs`。Windows 便携包使用 `Start.cmd`，不要求 Bash。改完运行适合变更的 `npm --prefix packages/launcher-bootstrap test` 和仓库离线 `./scripts/manage.sh check`。
+仓库管理走 `./scripts/manage.sh`（`help` 看全部）；Launcher 引导可用 `./scripts/manage.sh launcher` 或直接运行 `node packages/launcher-bootstrap/src/cli.mjs`。Windows 便携包使用 `Start.cmd`，桌面产品使用 `QPTunnel.exe`，不要求 Bash。本仓 Core 构建用 `npm run core:build`；Connect 用 `npm run connect:setup`、`npm run connect:build`、`npm run connect:dev`；平台资源用 `npm run engines:prepare`。Electron 依赖沿用 `npm run setup:desktop`。改完运行适合变更的测试及 `npm run check:source`，最终检查用 `npm test` 和仓库离线 `./scripts/manage.sh check`；不运行 k6 压测或集群部署充当离线检查。
 
 ## 写文档的规则
 
@@ -58,7 +60,7 @@ L1 = 现有的单机部署与 v1 参考实现。L2 = 本工程的新平台，支
 
 ## 改清单的规则
 
-- K8s 组件版本写在 `infra/k8s/versions.env`；软件包版本使用各自 package.json，v1 来源快照记录在 `inventory/launcher-reuse.json`，不把来源基线写成现场部署版本。
+- K8s 组件版本写在 `infra/k8s/versions.env`；软件包版本使用各自 package.json。历史 v1 来源快照在 `inventory/launcher-reuse.json`，当前 Core 导入来源在 `architecture/mx-launcher/source-origin.json`，引擎资源在 `inventory/client-engine-artifacts.json`；运行制品使用各自构建 manifest，不把来源基线写成现场部署版本。
 - `check` 只证明能渲染。没在集群上跑过的，在 `infra/k8s/README.md` 的"还没做的"里写明。
 - 会修改集群的命令必须带 `--context`，不使用默认 context（s1 和 s2 是两个集群）。
 - 集群里的任何东西不用 hostPort 或 hostNetwork 占宿主机的 80 / 443。入口只有两个 Gateway 的 NodePort：`public` 30080、`internal` 30081（`docs/18`）。
