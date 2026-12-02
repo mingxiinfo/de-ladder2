@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { json, atomicJson } from './io.mjs';
 import { startRuntime, ownedRuntimeConfig } from './supervisor.mjs';
+import { nativeAdminToken } from './admin-account.mjs';
 
 export async function requestRuntimeStop(configFile, { timeoutMs = 30_000, pollMs = 100, dependencies = {} } = {}) {
   const io = { ownedRuntimeConfig, json, atomicJson, ...dependencies };
@@ -27,7 +28,7 @@ export async function requestRuntimeStop(configFile, { timeoutMs = 30_000, pollM
 
 export async function main(args = process.argv.slice(2)) {
   const [action, option, filename, ...extra] = args;
-  if (!['run', 'stop', 'status'].includes(action) || option !== '--config' || !filename || extra.length) throw new Error('用法：run|stop|status --config <runtime.json>');
+  if (!['run', 'stop', 'status', 'admin-token'].includes(action) || option !== '--config' || !filename || extra.length) throw new Error('用法：run|stop|status|admin-token --config <runtime.json>');
   const configFile = resolve(filename);
   if (action === 'run') {
     const controller = new AbortController(); let runtime;
@@ -52,6 +53,7 @@ export async function main(args = process.argv.slice(2)) {
   }
   if (action === 'stop') { await requestRuntimeStop(configFile); console.log('本机运行时已确认停止。'); return; }
   const config = await ownedRuntimeConfig(configFile);
+  if (action === 'admin-token') { process.stdout.write(nativeAdminToken(config).token + '\n'); return; }
   console.log(JSON.stringify(await json(join(config.profile.internal.dataDir, 'runtime-status.json')), null, 2));
 }
 

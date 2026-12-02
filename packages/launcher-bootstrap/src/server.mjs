@@ -244,6 +244,15 @@ export async function startBootstrapServer({ stateDir, port = 18089,
             return json(response, 200, await mutate(async () => { await idleSettings(); return runtime.resetAdminPassword(body); }));
           } finally { body.password = ''; }
         }
+        if (request.method === 'POST' && url.pathname === '/api/runtime/admin-token') {
+          if (url.search) throw new HttpError(400, '令牌接口不接受路径或连接参数。');
+          // Finish inside the queue so its retained promise never retains the disclosed token.
+          return await mutate(async () => {
+            await idleSettings(); const disclosed = await runtime.adminToken(body);
+            try { json(response, 200, disclosed); }
+            finally { disclosed.token = ''; }
+          });
+        }
         if (request.method === 'POST' && url.pathname === '/api/runtime/gateway-upgrade') {
           let payload;
           try {

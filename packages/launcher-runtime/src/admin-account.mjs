@@ -7,6 +7,16 @@ export function nativeAdminAccount(runtime) {
   return { userId: adminUserId, account: adminAccount };
 }
 
+/** Explicit local disclosure only; callers must first verify the owned protected runtime. */
+export function nativeAdminToken(runtime) {
+  const token = runtime?.secrets?.opsToken, port = runtime?.profile?.internal?.ports?.api;
+  if (typeof token !== 'string' || !/^[\x21-\x7e]{1,4096}$/.test(token)
+      || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new NativeAdminError(409, 'ADMIN_TOKEN_INVALID', '无法确认本机管理令牌与 API 地址。');
+  }
+  return { token, apiBaseUrl: `http://127.0.0.1:${port}` };
+}
+
 /** Local authorized maintenance only; never register this operation on public HTTP. */
 export async function resetNativeAdminPassword(runtime, input, { signal, request = nativeAdminRequest } = {}) {
   const admin = nativeAdminAccount(runtime);

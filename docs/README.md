@@ -56,8 +56,9 @@
 | 48 | [prod 归档与克隆体积](48.prod-archive-and-clone-size.md) | prod 完整离线归档、远端分支删除；普通 clone 约 2.35 MiB、恢复方法与后续主线约定 |
 | 49 | [Connect 开发与打包](49.connect-development-and-packaging.md) | clone 无需 v1；dev/pack/dist 三入口、包内依赖、共享网络归属、Mac 依赖与签名/实机边界 |
 | 50 | [Internal 状态授权与草稿恢复](50.runtime-authorization-and-draft-reconciliation.md) | 重启后缺 UAC 会话不等于服务故障；只授权核对、保存队列超时及 checkpoint/revision 恢复 |
+| 51 | [Connect 连接资料与本机运维 Token](51.connect-profile-and-local-ops-token.md) | Mac 导入 .h2i.json 与初始账号登录；WG/OVPN 边界；Internal 显式授权查看 Token，非 Domestic 或客户端登录凭据 |
 
-**接着做：Internal 重启后的状态核对与草稿提示先读 50；Connect 开发、Mac 应用/分发包看 49；当前集成与 Core 来源看 47，prod 归档看 48，审计过程看 46；产品现场结果看 45，再按需看 44–39 的历史排障；按 33 的任务门槛推进。** 缺少授权读取受保护运行状态时应显示未知，不判为未安装或服务故障；本轮修复不代表现场升级。Connect 默认不需要 v1 目录，开发与成品共享安装身份和网络归属；Mac 真实打包、签名与跨机 H2I 仍需在 Mac 验收。当前已按 main 主线选取 prod Core、客户端选址、平台引擎与验收素材；不整体合并 prod，不修改既有运行快照。此前已实测 Windows/Domestic 网关升级、公网管理入口、HTTP 服务发布/范围切换/改端口/停用，以及 H2I 登录、租约、peer 同步和撤权；独立 Mac 的实际隧道、split DNS 与业务访问仍待验收。P0/P1 未整体完成，Docker/K8s 与多机高可用仍是后续。prod 的同号文档来自另一条路线，不直接覆盖这里的产品决策。
+**接着做：Mac Connect 导入/登录与本机运维 Token 先读 51；Internal 重启后的状态核对与草稿提示看 50；Connect 开发、Mac 应用/分发包看 49；当前集成与 Core 来源看 47，prod 归档看 48，审计过程看 46；产品现场结果看 45，再按需看 44–39 的历史排障；按 33 的任务门槛推进。** Connect 使用 .h2i.json 与账号密码，Ops Token 仅在 Internal 本机显式授权查看，Domestic 不持有；公网用户管理 UI 尚未接入。缺少授权读取受保护运行状态时应显示未知，不判为未安装或服务故障；本轮修复不代表现场升级。Connect 默认不需要 v1 目录，开发与成品共享安装身份和网络归属；Mac 真实打包、签名与跨机 H2I 仍需在 Mac 验收。当前已按 main 主线选取 prod Core、客户端选址、平台引擎与验收素材；不整体合并 prod，不修改既有运行快照。此前已实测 Windows/Domestic 网关升级、公网管理入口、HTTP 服务发布/范围切换/改端口/停用，以及 H2I 登录、租约、peer 同步和撤权；独立 Mac 的实际隧道、split DNS 与业务访问仍待验收。P0/P1 未整体完成，Docker/K8s 与多机高可用仍是后续。prod 的同号文档来自另一条路线，不直接覆盖这里的产品决策。
 
 03–14 是第一轮设计，16–20 是第二轮，21–26 是第三轮，27–28 是第四轮，30–33 是 Launcher 优先的设计与任务计划，34 开始记录本机引导实现。两处说法不一致时以编号大的为准；任务拆解、建议和待确认项不视为已实现。
 

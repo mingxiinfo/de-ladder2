@@ -22,6 +22,7 @@ let setupRevision = 0, setupSignature = '', setupQueue = Promise.resolve(), setu
 let setupAttempt = null;
 let credentialChoice, elevating = false;
 let localServices = null, localServicesLoading = false, localServicesProfile = null, adminInfo = null, adminLoading = false, adminResetting = false, gatewayUpgrading = false;
+let clientExporting = false, adminTokenLoading = false, adminTokenValue = '', adminTokenGeneration = 0, adminTokenExpiresAt = 0, adminTokenRevision = null, adminTokenTimer;
 let diagnostics = null, diagnosticsLoading = false, diagnosticsExporting = false, diagnosticsAuthorizing = false, diagnosticsTab = 'installation', diagnosticsLoadedAt = 0;
 const selects = installNeonSelects(document);
 
@@ -44,7 +45,7 @@ function showInstance(instance) {
 fetch('/api/instance').then(response => response.ok ? response.json() : null).then(value => showInstance(value?.instance)).catch(() => {});
 function workflow() { const current = state?.installation?.status; return current?.profileMatches === false ? null : current; }
 function taskBusy() { return Boolean(state?.installation?.status?.busy || state?.runtime?.status?.busy || elevationStatus()?.requesting || state?.tasks?.some(task => ['queued', 'running'].includes(task.status))); }
-function busy() { return submitting || taskBusy() || adminLoading || adminResetting || localServicesLoading || gatewayUpgrading; }
+function busy() { return submitting || taskBusy() || adminLoading || adminResetting || localServicesLoading || gatewayUpgrading || clientExporting || adminTokenLoading; }
 function isSaved() { return savedSignature !== null && savedSignature === JSON.stringify(readProfile()); }
 function prepared() { return isSaved() && Boolean(state?.runtime?.status?.prepared && state?.runtime?.status?.profileMatches); }
 function savedRuntimePrepared() { return Boolean(state?.profile && state?.runtime?.status?.prepared && state?.runtime?.status?.profileMatches); }
@@ -70,7 +71,7 @@ function sshCredentials() {
 }
 function elevationStatus() { return state?.elevation || state?.runtime?.elevation; }
 function elevationPrompt(purpose = 'installation') {
-  const action = purpose === 'logs' ? '读取受保护的运行日志' : purpose === 'inspection' ? '核对已安装服务的运行状态' : purpose === 'administration' ? '管理本机账号和服务端口' : purpose === 'upgrade' ? '更新本机与公网网关组件' : '配置后台服务和网络隧道';
+  const action = purpose === 'logs' ? '读取受保护的运行日志' : purpose === 'inspection' ? '核对已安装服务的运行状态' : purpose === 'client-export' ? '导出已有部署的客户端连接资料' : purpose === 'admin-token' ? '读取本机运维 Token' : purpose === 'administration' ? '管理本机账号和服务端口' : purpose === 'upgrade' ? '更新本机与公网网关组件' : '配置后台服务和网络隧道';
   const authorization = elevationStatus()?.authorization;
   const development = state?.instance?.kind === 'source' || ['source', 'bundle'].includes(state?.instance?.developmentMode);
   let program = '';
@@ -152,6 +153,65 @@ async function loadAdminAccount() {
     $('#local-admin-details').hidden = false; $('#admin-password-reset').hidden = false;
   } catch (error) { adminInfo = null; $('#local-admin-details').hidden = true; $('#admin-password-reset').hidden = true; $('#local-admin-status').textContent = error.message || '无法读取账号，请核对运行目录权限。'; }
   finally { adminLoading = false; update(); }
+}
+function canExportClientProfile() { return savedRuntimePrepared() || runtimeInspectionRequired(); }
+async function exportClientProfile() {
+  if (busy() || !connected || !canExportClientProfile()) return;
+  const expectedRevision = revision, deploymentId = state.profile.deploymentId;
+  clientExporting = true; update();
+  try {
+    await ensureElevation({ purpose: 'client-export' });
+    if (revision !== expectedRevision || state?.revision !== expectedRevision || state?.profile?.deploymentId !== deploymentId || !savedRuntimePrepared()) throw new Error('部署配置已变化或尚未核对，请刷新后再导出。');
+    const profile = await api('/api/runtime/client-profile');
+    if (revision !== expectedRevision || state?.revision !== expectedRevision || profile.deploymentId !== deploymentId || profile.kind !== 'launcher-native-h2i-client-profile') throw new Error('连接资料与当前部署不匹配，未导出。');
+    download(deploymentId + '.h2i.json', profile);
+    notice(profile.status?.networkConfigured === false ? '连接资料已导出。站点网络尚未配置，目前不能联网。' : '连接资料已导出，请在 QP Tunnel Connect 中导入并使用部署账号密码登录。', 'success');
+  } catch (error) { showError(error); }
+  finally { clientExporting = false; update(); }
+}
+function clearAdminToken(message = '已清空显示。如需使用，请重新授权查看。') {
+  adminTokenGeneration++; clearTimeout(adminTokenTimer); adminTokenTimer = undefined;
+  adminTokenValue = ''; adminTokenExpiresAt = 0; adminTokenRevision = null;
+  $('#admin-token-value').value = ''; $('#admin-token-api').textContent = '';
+  $('#admin-token-result').hidden = true; $('#copy-admin-token').disabled = true;
+  $('#admin-token-status').textContent = message;
+}
+function canShowAdminToken(generation, expectedRevision) {
+  return generation === adminTokenGeneration && view === 'advanced' && !document.hidden && $('#admin-token-panel').open
+    && revision === expectedRevision && state?.revision === expectedRevision && hasRuntimeReference();
+}
+async function revealAdminToken() {
+  if (busy() || !connected || !hasRuntimeReference() || view !== 'advanced' || document.hidden || !$('#admin-token-panel').open) return;
+  clearAdminToken('正在授权读取本机运维 Token…');
+  const generation = adminTokenGeneration, expectedRevision = revision;
+  adminTokenLoading = true; adminTokenRevision = expectedRevision; update();
+  let result;
+  try {
+    await ensureElevation({ purpose: 'admin-token' });
+    if (!canShowAdminToken(generation, expectedRevision)) return;
+    result = await api('/api/runtime/admin-token', 'POST', { expectedRevision });
+    if (!canShowAdminToken(generation, expectedRevision)) return;
+    if (typeof result?.token !== 'string' || !/^[\x21-\x7e]{1,4096}$/.test(result.token)
+      || result.apiBaseUrl !== 'http://127.0.0.1:' + state.profile.internal.ports.api) throw new Error('Invalid maintenance response');
+    adminTokenValue = result.token; adminTokenExpiresAt = Date.now() + 60_000;
+    $('#admin-token-value').value = adminTokenValue; $('#admin-token-api').textContent = result.apiBaseUrl;
+    $('#admin-token-result').hidden = false; $('#copy-admin-token').disabled = false;
+    $('#admin-token-status').textContent = '仅显示 60 秒，请勿分享给客户端使用者。';
+    adminTokenTimer = setTimeout(() => clearAdminToken('显示已到期，Token 已从页面清空。'), 60_000);
+  } catch {
+    if (canShowAdminToken(generation, expectedRevision)) clearAdminToken('未能读取运维 Token，请核对本机授权与配置后重试。');
+  } finally {
+    if (result && typeof result === 'object') result.token = '';
+    adminTokenLoading = false; update();
+  }
+}
+async function copyAdminToken() {
+  if (!adminTokenValue || Date.now() >= adminTokenExpiresAt || !canShowAdminToken(adminTokenGeneration, adminTokenRevision)) { clearAdminToken(); return; }
+  const generation = adminTokenGeneration;
+  try {
+    await navigator.clipboard.writeText(adminTokenValue);
+    if (generation === adminTokenGeneration) $('#admin-token-status').textContent = 'Token 已复制，请仅用于本机维护。到期后页面会清空。';
+  } catch { if (generation === adminTokenGeneration) $('#admin-token-status').textContent = '无法访问剪贴板，请在显示期间手动复制。'; }
 }
 async function resetAdminPassword(event) {
   event.preventDefault(); if (adminResetting || !adminInfo || busy() || !connected) return;
@@ -321,6 +381,7 @@ function flushSetup({ force = false } = {}) {
   setupQueue = operation.catch(() => {}); return operation;
 }
 function renderView(focus = true) {
+  if (view !== 'advanced' && (adminTokenValue || adminTokenLoading)) clearAdminToken();
   document.body.dataset.view = view;
   $('#setup-steps').hidden = view !== 'setup';
   $('#page-label').textContent = ({ setup: '安装', overview: '概览', advanced: '高级设置', services: '服务端口' })[view];
@@ -508,6 +569,9 @@ function update() {
   renderFormState();
   const profile = readProfile(), install = workflow(), phase = install?.phase || 'idle', locked = busy() || !connected || Boolean(state?.taskError);
   const runtime = state?.runtime, ready = serviceReady(), settingsLock = configurationLock(), inspectionRequired = runtimeInspectionRequired(), serviceStopped = completedServiceStopped();
+  if ((adminTokenValue || adminTokenLoading) && (!connected || adminTokenRevision !== state?.revision || adminTokenValue && Date.now() >= adminTokenExpiresAt)) clearAdminToken();
+  $('#reveal-admin-token').disabled = locked || !hasRuntimeReference();
+  $('#reveal-admin-token').textContent = adminTokenLoading ? '正在读取…' : '授权查看';
   $('#load-local-services').disabled = locked || localServicesLoading || !hasRuntimeReference();
   $('#load-local-services').textContent = localServicesLoading ? '正在连接…' : elevationStatus()?.available && !elevationStatus()?.elevated ? '授权并打开服务管理' : '打开服务管理';
   if (!hasRuntimeReference()) $('#local-services-status').textContent = '请先准备并启动本机服务，再管理转发端口。';
@@ -605,7 +669,10 @@ function update() {
   $('#network-status').dataset.ready = String(connected && health?.status === 'healthy');
   $('#connection-readiness').className = 'notice' + (connected && health?.status === 'failed' ? ' notice--error' : '');
   $('#connection-readiness').textContent = !connected ? '控制台连接中断，暂时无法确认服务状态。' : inspectionRequired ? '请在安装页面授权核对已有服务的运行状态。' : health?.status === 'failed' ? health.message || '站点隧道异常，请查看安装状态。' : health?.status === 'unknown' ? health.message || '站点隧道状态待确认。' : !actualNetwork ? '站点网络尚未完成，外部客户端暂时不能连接。' : !actualReady ? '后台服务尚未就绪。' : '请在外部网络验证登录和内网访问。';
-  $('#client-profile').disabled = locked || !actualPrepared;
+  for (const id of ['#client-profile', '#advanced-client-profile']) {
+    $(id).disabled = locked || !canExportClientProfile();
+    $(id).textContent = clientExporting ? '正在导出…' : inspectionRequired ? '授权导出连接资料' : '导出连接资料';
+  }
   selects.refresh();
 }
 function renderTasks() {
@@ -774,8 +841,13 @@ for (const button of document.querySelectorAll('.primary-nav [data-view]')) butt
 $('#load-local-services').addEventListener('click', () => { void openLocalServices(); });
 $('#load-admin-account').addEventListener('click', () => { void loadAdminAccount(); });
 $('#admin-password-reset-form').addEventListener('submit', resetAdminPassword);
+$('#reveal-admin-token').addEventListener('click', () => { void revealAdminToken(); });
+$('#copy-admin-token').addEventListener('click', () => { void copyAdminToken(); });
+$('#hide-admin-token').addEventListener('click', () => clearAdminToken());
+$('#admin-token-panel').addEventListener('toggle', () => { if (!$('#admin-token-panel').open) clearAdminToken(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) clearAdminToken(); });
 $('#gateway-upgrade').addEventListener('click', upgradeGateway);
-window.addEventListener('pagehide', () => { localServices?.destroy(); $('#admin-new-password').value = ''; $('#admin-new-password-confirm').value = ''; });
+window.addEventListener('pagehide', () => { clearAdminToken(); localServices?.destroy(); $('#admin-new-password').value = ''; $('#admin-new-password-confirm').value = ''; });
 if (typeof window.qpjoyDesktop?.openWebConsole === 'function') {
   $('#open-web-console').hidden = false;
   $('#open-web-console').addEventListener('click', async () => { try { await window.qpjoyDesktop.openWebConsole(); } catch { notice('无法打开浏览器，请从应用菜单重试。', 'error'); } });
@@ -816,7 +888,7 @@ $('#diagnostics-copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(text); diagnosticError(); $('#diagnostics-status').textContent = '日志已复制。'; }
   catch { diagnosticError('无法访问剪贴板，请选中日志复制或导出诊断。'); }
 });
-$('#client-profile').addEventListener('click', async () => { try { const profile = await api('/api/runtime/client-profile'); download(profile.deploymentId + '.h2i.json', profile); notice('连接资料已下载。', 'success'); } catch (error) { showError(error); } });
+for (const id of ['#client-profile', '#advanced-client-profile']) $(id).addEventListener('click', () => { void exportClientProfile(); });
 $('#copy-entry').addEventListener('click', copyManagementUrl);
 for (const scope of ['local', 'domestic']) $('#' + scope + '-check').addEventListener('click', async () => {
   if (busy() || !isSaved()) return;

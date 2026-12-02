@@ -4,6 +4,7 @@ de-llaaddddeerr 的第二层：Launcher v2、可选部署形态、多机运行�
 
 ## 当前第一优先级（2026-12-03）
 
+- Connect 连接资料与 Ops Token（docs/51）：Internal 高级设置可导出 .h2i.json，Mac 导入后用初始管理员/安装密码登录，首装初始管理员已授 mx-h2i，其他账号须单独授权；H2I 客户端始终 WG，D–I 站点回源可 WG/OVPN。Token 默认不读不显，仅本机显式授权查看，60 秒/离页清空；POST /api/runtime/admin-token 只收 expectedRevision，校验 localhost Bearer/Origin、protected owned runtime 和版本，CLI admin-token 也只读 Internal 本机受保护配置。Domestic 不持有此 Token，Connect 不填写；公网目前只接登录与服务端口，用户管理 UI 未接入。558 项自动化、567 个源码文件守卫、50 项隔离 Electron 界面检查与 7 个 Kustomize 渲染通过，未读真实 Token、未改现役服务；Mac 实机联网仍待验证。
 - Internal 重启状态与草稿恢复（docs/50）：现场只读确认 QP 系统服务 Running、Core 就绪且部署/站点匹配，普通窗口读取受保护记录 EPERM；缺 UAC 会话应分类 authorization-required/unknown，不得判未安装或故障，所有权异常不能伪装需授权。新按钮只授权核对、不重跑安装，服务状态只依据已保存部署。授权前 flush/暂停 autosave，刷新用相同 checkpoint 恢复 revision，保留真正冲突；543 项自动化与 48 项隔离 Electron 界面检查通过，未启停业务或执行现场升级。正常退出托盘后重跑 desktop:bundle 加载新控制台，不能把隔离验证写成用户现场窗口已更新。
 - Connect 开发与打包统一（docs/49）：默认本仓源码，不需要 v1；旧 QP_TUNNEL_SOURCE_ROOT 已忽略，只有开发命令的显式 --source-root 可读旧制品。成品按 app.isPackaged 固定包内依赖，不能切回源码或父 node_modules。connect:dev / connect:pack / connect:dist 分别为开发、当前平台应用、分发包；Electron 45.5.0、electron-builder 26.15.3 固定，独立 staging、asar:false。Mac 默认本机 ad-hoc，未完成 Developer ID/公证及 Mac 实机；不要把 Windows 测试写成 Mac 验收。dev/成品保持同一 userData、单实例锁与网络资源归属，不能并行抢接口。
 - docs/49 最终验证：529 项 Node 测试、源码守卫、7 个 Kustomize 渲染和文档检查通过；Windows 应用目录、ZIP、29 个应用文件及入口 EXE 摘要核对、独立临时 userData 的 UI/IPC 启动通过。没有导入现场账号或连接 VPN，没有升级现役服务。DNS 夹具已解决两协议排除范围导致的临时端口偶发失败，只改测试。

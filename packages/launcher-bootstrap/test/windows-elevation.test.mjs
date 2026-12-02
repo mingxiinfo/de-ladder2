@@ -52,6 +52,24 @@ test('cancelled or unavailable elevation leaves configuration and local runtime 
   assert.equal(admin.launches, 0); await admin.runtime.submit('prepare', {}); assert.deepEqual(admin.calls, ['local-submit']);
 });
 
+test('admin token forwarding uses only an explicitly established elevation session and never caches the result', async () => {
+  const m = model(); await m.runtime.initialize(); const body = { expectedRevision: 1 };
+  const value = { token: 'fixture-explicit-ops-token', apiBaseUrl: 'http://127.0.0.1:18090' };
+  m.local.adminToken = async input => { assert.deepEqual(input, body); throw Object.assign(new Error('permission'), { code: 'EPERM' }); };
+  await assert.rejects(m.runtime.adminToken(body), { code: 'EPERM' }); assert.equal(m.launches, 0);
+  await m.runtime.ensureElevated(body);
+  const call = m.session.call.bind(m.session);
+  m.session.call = async (method, args) => {
+    if (method !== 'adminToken') return call(method, args);
+    validateRuntimeRequest({ type: 'request', id: '1', method, args }); assert.deepEqual(args, [body]); return value;
+  };
+  assert.deepEqual(await m.runtime.adminToken(body), value);
+  assert.doesNotMatch(JSON.stringify(await m.runtime.snapshot()), /fixture-explicit-ops-token/);
+  m.session.call = async () => { throw new Error('session disconnected'); };
+  await assert.rejects(m.runtime.adminToken(body), /disconnected/);
+  assert.equal(m.launches, 1); m.session.connected = false; await m.runtime.close();
+});
+
 test('stale revisions, running local services and disconnected sessions never silently elevate or accept changes', async () => {
   const m = model(); await m.runtime.initialize();
   await assert.rejects(m.runtime.ensureElevated({ expectedRevision: 0 }), /配置已变化/);
@@ -106,10 +124,13 @@ test('actual mutual authentication and runtime RPC stay in a single local pipe; 
   await new Promise(resolve => server.listen(pipe, resolve));
   const worker = await startElevationWorker('unused', 'unused', { readDescriptor: async () => ({ pipe, id, secret: Buffer.from(secret) }),
     runtimeFactory: async () => ({ runner: { async settled() { await task; drained = true; } }, runtime: {
-      snapshot: async () => basic(), submit: async () => ({ taskId: 'fixture-accepted' }), close: async () => { assert.equal(drained, true); closed = true; }
+      snapshot: async () => basic(), submit: async () => ({ taskId: 'fixture-accepted' }),
+      adminToken: async input => { assert.deepEqual(input, { expectedRevision: 1 }); return { token: 'pipe-fixture-token', apiBaseUrl: 'http://127.0.0.1:18090' }; },
+      close: async () => { assert.equal(drained, true); closed = true; }
     } }) });
   t.after(() => { release(); worker.socket.destroy(); server.close(); });
   await handshake;
+  assert.deepEqual(await channel.call('adminToken', [{ expectedRevision: 1 }]), { token: 'pipe-fixture-token', apiBaseUrl: 'http://127.0.0.1:18090' });
   assert.equal((await channel.call('submit', ['prepare', { adminPassword: 'only-in-pipe' }])).taskId, 'fixture-accepted');
   channel.disconnect();
   await new Promise(resolve => setTimeout(resolve, 30)); assert.equal(closed, false);

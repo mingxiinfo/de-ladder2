@@ -3,14 +3,28 @@ import assert from 'node:assert/strict';
 import { createServer, request as httpRequest } from 'node:http';
 import { nativeAdminRequest } from '../src/admin-request.mjs';
 import { authorizeNativeAdmin } from '../src/admin-access.mjs';
-import { nativeAdminAccount, resetNativeAdminPassword } from '../src/admin-account.mjs';
+import { nativeAdminAccount, nativeAdminToken, resetNativeAdminPassword } from '../src/admin-account.mjs';
 import { brandIdentityHtml, brandIdentityResponse, createNativeAdminHandler } from '../src/admin-pages.mjs';
 
 const runtime = () => ({ profile: { access: { publicBaseUrl: 'https://entry.example' }, internal: { ports: { api: 18090 } } },
-  secrets: { adminUserId: 'usr_local_owner', adminAccount: 'admin', opsToken: 'fixture-protected-ops-token' } });
+  secrets: { adminUserId: 'usr_local_owner', adminAccount: 'admin', opsToken: 'fixture-protected-ops-token-123456789' } });
 const request = (method = 'GET') => ({ method, headers: { host: 'entry.example', origin: 'https://entry.example', cookie: 'session=fixture', 'x-mx-admin-csrf': 'fixture-csrf' } });
 const session = () => ({ enabled: true, authenticated: true, canManage: true, needsReauthentication: false, csrf: 'fixture-csrf',
   user: { userId: 'usr_local_owner', account: 'admin', displayName: 'Administrator' } });
+
+test('explicit local ops-token result contains only its token and fixed loopback API URL', () => {
+  const r = runtime(); assert.deepEqual(nativeAdminToken(r), { token: r.secrets.opsToken, apiBaseUrl: 'http://127.0.0.1:18090' });
+  r.secrets.opsToken = 'legacy.ops:token+2026/='; assert.equal(nativeAdminToken(r).token, r.secrets.opsToken);
+  for (const token of ['', undefined, 123, 'private\nsecret', 'private secret', 'x'.repeat(4097)]) {
+    r.secrets.opsToken = token;
+    assert.throws(() => nativeAdminToken(r), error => error.code === 'ADMIN_TOKEN_INVALID' && !error.message.includes('private'));
+  }
+  r.secrets.opsToken = 'fixture-protected-ops-token-123456789';
+  for (const port of [0, 65536, '18090', undefined]) {
+    r.profile.internal.ports.api = port; assert.throws(() => nativeAdminToken(r), { code: 'ADMIN_TOKEN_INVALID' });
+  }
+  assert.throws(() => nativeAdminToken(null), { code: 'ADMIN_TOKEN_INVALID' });
+});
 async function server(t, handler) {
   const app = createServer(handler); const sockets = new Set();
   app.on('connection', socket => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); });

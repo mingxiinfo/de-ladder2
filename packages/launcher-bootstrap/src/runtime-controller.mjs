@@ -315,6 +315,19 @@ export class RuntimeController {
     const account = operations.nativeAdminAccount(config);
     return { account: account.account, managementUrl: new URL('/admin/', config.profile.access.publicBaseUrl).href, expectedRevision: saved.revision };
   }
+  async adminToken(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => key !== 'expectedRevision')
+        || !Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 1) throw requestError(400, '请提供当前保存的配置版本。');
+    let context;
+    try { context = await this.#adminContext(); }
+    catch (error) {
+      if (['EACCES', 'EPERM'].includes(error.code)) throw Object.assign(requestError(403, '需要本机管理员授权才能读取受保护的管理令牌。'), { code: 'ADMIN_TOKEN_AUTHORIZATION_REQUIRED' });
+      throw error;
+    }
+    const { config, saved, operations } = context;
+    if (saved.revision !== body.expectedRevision) throw new ConflictError('配置已变化，请重新核对后读取管理令牌。');
+    return operations.nativeAdminToken(config);
+  }
   async services() { const { config, operations } = await this.#adminContext(); return operations.requestServices(config, { method: 'GET' }); }
   async serviceTask(id) {
     if (!validServiceTaskId(id)) throw requestError(400, '服务任务标识无效。');

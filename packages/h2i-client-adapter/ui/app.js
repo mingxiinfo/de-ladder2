@@ -1,6 +1,6 @@
 const api=window.nativeH2i,$=id=>document.getElementById(id);let view=null,busy=false;
 function render(next){view=next;const state=next.client,profile=next.profile,logged=!!state?.authenticated;
-  $('origin').textContent=profile?.origin??'尚未导入';$('deployment').textContent=profile?`${profile.deploymentId} · DNS ${profile.dns.matchDomains.join(', ')} → ${profile.dns.server}`:'连接资料包含入口地址、DNS 范围和公共 CA。';
+  $('origin').textContent=profile?.origin??'尚未导入';$('deployment').textContent=profile?`${profile.deploymentId} · DNS ${profile.dns.matchDomains.join(', ')} → ${profile.dns.server}`:'从 Internal 的概览或高级设置下载 .h2i.json 连接资料。';
   $('login-panel').hidden=logged;$('session-panel').hidden=!logged&&!state?.network&&!state?.leasePending;$('login-button').disabled=!profile||busy||!!state?.network||!!state?.leasePending;
   $('recover').hidden=!profile||!next.networkAvailable;$('recover').disabled=busy||!!state?.leasePending||!!state?.network;
   $('status').textContent=state?.network?.connected?'内网已就绪':state?.network?'连接检查未通过':logged?'已登录 · 未连接':'未连接';$('status').classList.toggle('ready',state?.network?.connected===true);

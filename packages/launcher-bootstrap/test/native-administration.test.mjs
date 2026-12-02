@@ -9,7 +9,7 @@ import { nativeServicesRequest } from '../src/native-services-transport.mjs';
 import { BootstrapState } from '../src/state.mjs';
 import { createPlan } from '../src/plan.mjs';
 import { startBootstrapServer } from '../src/server.mjs';
-import { nativeAdminAccount } from '../../launcher-runtime/src/admin-account.mjs';
+import { nativeAdminAccount, nativeAdminToken } from '../../launcher-runtime/src/admin-account.mjs';
 import { validateRuntimeRequest } from '../src/windows-elevation-worker.mjs';
 
 const example = JSON.parse(await readFile(new URL('../examples/windows-internal.example.json', import.meta.url), 'utf8'));
@@ -51,7 +51,7 @@ test('fixed transport preserves safe revision errors and never relays arbitrary 
   await assert.rejects(response({ message: secrets.opsToken }), error => !error.message.includes(secrets.opsToken));
 });
 
-async function fixture(t, { domesticResult, localFailure } = {}) {
+async function fixture(t, { domesticResult, localFailure, configFailure } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'native-admin-test-')), profile = structuredClone(example);
   profile.internal.dataDir = join(directory, 'runtime');
   const state = new BootstrapState(directory); await state.initialize(); await state.saveProfile(profile, 0);
@@ -61,9 +61,9 @@ async function fixture(t, { domesticResult, localFailure } = {}) {
   const calls = { service: [], reset: [], upgrade: [] }, heldInputs = [];
   const bundle = { coreDir: join(directory, 'core'), postgresDir: join(directory, 'postgres'), packageRoot: join(directory, 'bundle'), manifestFile: join(directory, 'bundle', 'package-manifest.json'), packageManifestDigest: 'a'.repeat(64) };
   const dependencies = { verifyBundle: async () => true, verifyNetworkBundle: async () => false,
-    operations: { ownedRuntimeConfig: async file => { assert.equal(file, configFile); return config; }, readStatus: async () => ({ state: 'ready' }) },
+    operations: { ownedRuntimeConfig: async file => { assert.equal(file, configFile); if (configFailure) throw configFailure; return config; }, readStatus: async () => ({ state: 'ready' }) },
     serviceOperations: { inspectInstalledWindowsService: async () => ({ installed: true, owned: true, state: 'Running', ready: true }) },
-    adminOperations: { nativeAdminAccount, requestServices: async (owned, options) => {
+    adminOperations: { nativeAdminAccount, nativeAdminToken, requestServices: async (owned, options) => {
       assert.equal(owned, config); calls.service.push(structuredClone(options));
       return options.method === 'PUT' ? { taskId: options.body.requestId, revision: 4 } : options.taskId ? { id: options.taskId, status: 'completed', events: [] } : serviceSnapshot();
     }, resetNativeAdminPassword: async (owned, input) => {
@@ -91,6 +91,40 @@ test('local API exposes only actual account and admin URL; password reset clears
   const publicState = await (await setup.call('/api/state')).text(); assert.doesNotMatch(publicState, /new-user-entered-password|old-password-never-read|fixture-ops-token/);
   assert.deepEqual(await setup.app.state.tasks(), []);
   assert.equal((await setup.call('/api/runtime/admin-password', 'POST', { expectedRevision: 1, requestId: 'reset-hostile', password, userId: 'another-user' })).status, 422);
+});
+
+test('ops token is disclosed only by explicit authenticated revision-bound POST and never persisted or included in routine views', async t => {
+  const setup = await fixture(t), path = '/api/runtime/admin-token', body = { expectedRevision: 1 };
+  assert.equal((await fetch(setup.app.url + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).status, 401);
+  assert.equal((await setup.call(path, 'POST', body, { Origin: 'https://evil.test' })).status, 403);
+  assert.equal((await setup.call(path, 'POST', body, { 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+  assert.equal((await setup.call(path)).status, 404);
+  assert.equal((await setup.call(path + '?configFile=elsewhere', 'POST', body)).status, 400);
+  for (const invalid of [{}, { expectedRevision: 0 }, { expectedRevision: '1' }, { ...body, configFile: 'elsewhere' }, { ...body, key: 'clientSecret' }]) {
+    const response = await setup.call(path, 'POST', invalid); assert.equal(response.status, 400); assert.doesNotMatch(await response.text(), /fixture-ops-token|old-password/);
+  }
+  assert.equal((await setup.call(path, 'POST', { expectedRevision: 2 })).status, 409);
+  const disclosed = await setup.call(path, 'POST', body);
+  assert.equal(disclosed.status, 200); assert.equal(disclosed.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await disclosed.json(), { token: secrets.opsToken, apiBaseUrl: `http://127.0.0.1:${example.internal.ports.api}` });
+  for (const view of ['/api/state', '/api/runtime/admin-account', '/api/diagnostics']) {
+    const response = await setup.call(view); assert.equal(response.status, 200); assert.doesNotMatch(await response.text(), /fixture-ops-token|old-password-never-read/);
+  }
+  assert.deepEqual(await setup.app.state.tasks(), []);
+  assert.doesNotMatch(JSON.stringify(await setup.app.state.profile()) + JSON.stringify(await setup.app.state.runtimeReference()), /fixture-ops-token|old-password-never-read/);
+});
+
+test('token disclosure fails closed on protected config permissions, changed ownership and malformed token without echoing secrets', async t => {
+  for (const code of ['EACCES', 'EPERM']) {
+    const setup = await fixture(t, { configFailure: Object.assign(new Error(secrets.opsToken), { code }) });
+    const response = await setup.call('/api/runtime/admin-token', 'POST', { expectedRevision: 1 });
+    assert.equal(response.status, 403); const value = await response.json(); assert.equal(value.code, 'ADMIN_TOKEN_AUTHORIZATION_REQUIRED'); assert.ok(!JSON.stringify(value).includes(secrets.opsToken));
+  }
+  const foreign = await fixture(t); foreign.config.profile.deploymentId = 'another-deployment';
+  assert.equal((await foreign.call('/api/runtime/admin-token', 'POST', { expectedRevision: 1 })).status, 409);
+  const malformed = await fixture(t); malformed.config.secrets.opsToken = 'private-invalid-token\n';
+  const rejected = await malformed.call('/api/runtime/admin-token', 'POST', { expectedRevision: 1 });
+  assert.equal(rejected.status, 409); assert.doesNotMatch(await rejected.text(), /private-invalid-token/);
 });
 
 test('authenticated local services share the native revision protocol and reject alternate routes or origins', async t => {
@@ -137,6 +171,8 @@ test('elevated native management accepts only fixed methods and constrained argu
     { ...message, method: 'saveServices', args: [{ expectedRevision: 0, requestId: 'request-ok', services: [], path: '/private' }] },
     { ...message, method: 'resetAdminPassword', args: [{ expectedRevision: 1, requestId: 'request-ok', password: 'valid-password', userId: 'other' }] },
     { ...message, method: 'upgradeGateway', args: [{ expectedRevision: 1, requestId: 'request-ok', executable: 'evil.exe' }] },
+    ...[[], [null], [{ expectedRevision: 0 }], [{ expectedRevision: '1' }], [{ expectedRevision: 1, configFile: 'other' }], [{ expectedRevision: 1 }, {}]].map(args => ({ ...message, method: 'adminToken', args })),
   ]) assert.throws(() => validateRuntimeRequest(request));
   assert.equal(validateRuntimeRequest({ ...message, method: 'resetAdminPassword', args: [{ expectedRevision: 1, requestId: 'request-ok', password: 'valid-password' }] }).method, 'resetAdminPassword');
+  assert.equal(validateRuntimeRequest({ ...message, method: 'adminToken', args: [{ expectedRevision: 1 }] }).method, 'adminToken');
 });
