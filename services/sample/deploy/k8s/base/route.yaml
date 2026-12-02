@@ -1,0 +1,15 @@
+# 从 prod 80c3a6b 移植的集群验收样板；统一主线默认只挂 internal。
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: sample
+spec:
+  parentRefs:
+    - name: internal
+      namespace: gateway
+  hostnames:
+    - sample.ladder2.internal   # 模板域名；部署者显式选择目标环境后修改。
+  rules:
+    - backendRefs:
+        - name: sample
+          port: 80

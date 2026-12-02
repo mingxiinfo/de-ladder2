@@ -119,7 +119,8 @@ cmd_check() {
   echo "${B}Launcher 引导工具${O}"
   if command -v node >/dev/null; then
     if node --check packages/launcher-bootstrap/ui/app.js \
-       && node --test --test-reporter=dot packages/launcher-bootstrap/test/*.test.mjs packages/launcher-runtime/test/*.test.mjs packages/h2i-client-adapter/test/*.test.mjs packages/launcher-desktop/test/*.test.mjs; then
+       && node scripts/check-source-tree.mjs \
+       && node --test --test-reporter=dot scripts/test/*.test.mjs packages/launcher-bootstrap/test/*.test.mjs packages/launcher-runtime/test/*.test.mjs packages/h2i-client-adapter/test/*.test.mjs packages/launcher-desktop/test/*.test.mjs; then
       ok "配置、计划、预检、控制台、原生运行时、客户端及恢复测试"
     else bad "Launcher 引导工具测试"; fi
   else

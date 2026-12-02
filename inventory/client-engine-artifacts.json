@@ -1,0 +1,455 @@
+{
+  "schemaVersion": 1,
+  "provenance": {
+    "resourceSourceCommit": "80c3a6b65e48c10eb29d284d477c2f5d32c77dd9",
+    "originalL1Commit": "1d9555e8fba2b41ca6e5208b25ec3e691ca04d63",
+    "verifiedAt": "2026-12-03",
+    "verification": "Every published npm resource matched the fixed source Git blob SHA-256 and size; archives also matched npm SHA-512 integrity. Engines were not executed.",
+    "licenseSource": "https://raw.githubusercontent.com/MetaCubeX/mihomo/v1.19.25/LICENSE"
+  },
+  "packages": [
+    {
+      "id": "mihomo-darwin-arm64",
+      "engine": "mihomo",
+      "name": "@qpjoy/electron-plugin-tunnel-engine-darwin-arm64",
+      "version": "0.1.6",
+      "platform": "darwin",
+      "arch": "arm64",
+      "packagePath": "electron-plugin/packages/tunnel-engines/darwin-arm64",
+      "files": [
+        {
+          "path": "resources/engine/darwin-arm64/mihomo.gz",
+          "size": 15963072,
+          "sha256": "40cdae2fab4b18df15f40eaa9dc3af70ab3d8be7f77164ae1e5f1af3a2a4fb44",
+          "kind": "executable"
+        }
+      ],
+      "archive": {
+        "url": "https://registry.npmjs.org/@qpjoy/electron-plugin-tunnel-engine-darwin-arm64/-/electron-plugin-tunnel-engine-darwin-arm64-0.1.6.tgz",
+        "size": 15844621,
+        "sha256": "bb613bb0c6b4d877c7f07642ad900fb9420b70f1b3a9f067c0d6502071c67cce",
+        "integrity": "sha512-gIadS+sdDser+fXqFbxlkQ1jebVgGsknwFk5VTkgi9z5trB8plWOBsaHzevQPmDJOPdd7FQkzN3YsBfIoZM/KQ=="
+      },
+      "license": "GPL-3.0-only",
+      "upstreamVersion": "1.19.24",
+      "additionalFiles": [
+        {
+          "path": "resources/engine/darwin-arm64/COPYING",
+          "source": "licenses/mihomo-GPL-3.0.txt",
+          "kind": "license",
+          "size": 35149,
+          "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+        },
+        {
+          "path": "resources/engine/darwin-arm64/THIRD_PARTY_NOTICES.md",
+          "source": "licenses/mihomo-NOTICES.md",
+          "kind": "license",
+          "size": 1454,
+          "sha256": "c885e01ae4af56b77cb84203ad16fa969a61505a77ad919bd9a22bfbc9c763ac"
+        }
+      ]
+    },
+    {
+      "id": "mihomo-darwin-x64",
+      "engine": "mihomo",
+      "name": "@qpjoy/electron-plugin-tunnel-engine-darwin-x64",
+      "version": "0.1.6",
+      "platform": "darwin",
+      "arch": "x64",
+      "packagePath": "electron-plugin/packages/tunnel-engines/darwin-x64",
+      "files": [
+        {
+          "path": "resources/engine/darwin-x64/mihomo.gz",
+          "size": 12950198,
+          "sha256": "fc535f266041e3451ab30e94f1a11cfef5285c596538a25489b71964276f7b1d",
+          "kind": "executable"
+        }
+      ],
+      "archive": {
+        "url": "https://registry.npmjs.org/@qpjoy/electron-plugin-tunnel-engine-darwin-x64/-/electron-plugin-tunnel-engine-darwin-x64-0.1.6.tgz",
+        "size": 12857548,
+        "sha256": "9668213423e276671e5850749c3c19c8e837e4a7305be5a1241891215a024969",
+        "integrity": "sha512-/pBeoehvrHj9ROcY0kG9poT/jzIyViG176AXHCXXE6nc8owaLXFagQxSqFqVbojeU7q78/U0TL1pqbfb4ch0gw=="
+      },
+      "license": "GPL-3.0-only",
+      "upstreamVersion": "1.19.24",
+      "additionalFiles": [
+        {
+          "path": "resources/engine/darwin-x64/COPYING",
+          "source": "licenses/mihomo-GPL-3.0.txt",
+          "kind": "license",
+          "size": 35149,
+          "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+        },
+        {
+          "path": "resources/engine/darwin-x64/THIRD_PARTY_NOTICES.md",
+          "source": "licenses/mihomo-NOTICES.md",
+          "kind": "license",
+          "size": 1454,
+          "sha256": "c885e01ae4af56b77cb84203ad16fa969a61505a77ad919bd9a22bfbc9c763ac"
+        }
+      ]
+    },
+    {
+      "id": "mihomo-linux-arm64",
+      "engine": "mihomo",
+      "name": "@qpjoy/electron-plugin-tunnel-engine-linux-arm64",
+      "version": "0.1.6",
+      "platform": "linux",
+      "arch": "arm64",
+      "packagePath": "electron-plugin/packages/tunnel-engines/linux-arm64",
+      "files": [
+        {
+          "path": "resources/engine/linux-arm64/mihomo.gz",
+          "size": 12114155,
+          "sha256": "6d4a278e7ace1016f23d7245f6f8911f6f7a4adfba2095704473d937e1911840",
+          "kind": "executable"
+        }
+      ],
+      "archive": {
+        "url": "https://registry.npmjs.org/@qpjoy/electron-plugin-tunnel-engine-linux-arm64/-/electron-plugin-tunnel-engine-linux-arm64-0.1.6.tgz",
+        "size": 12086541,
+        "sha256": "8518bf2a2a0d0c3572fa3ae35c607c90b07af6841084b85535ff800d3a26cda2",
+        "integrity": "sha512-lQ1tSAOm9DBkczLYohydpOoC2WBY0w4ZLOBIo/mOefvvMUTqHGZ1Xu2idgdATGlW9SVZqR1u1k/rZ9V1ZN7hlw=="
+      },
+      "license": "GPL-3.0-only",
+      "upstreamVersion": "1.19.24",
+      "additionalFiles": [
+        {
+          "path": "resources/engine/linux-arm64/COPYING",
+          "source": "licenses/mihomo-GPL-3.0.txt",
+          "kind": "license",
+          "size": 35149,
+          "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+        },
+        {
+          "path": "resources/engine/linux-arm64/THIRD_PARTY_NOTICES.md",
+          "source": "licenses/mihomo-NOTICES.md",
+          "kind": "license",
+          "size": 1454,
+          "sha256": "c885e01ae4af56b77cb84203ad16fa969a61505a77ad919bd9a22bfbc9c763ac"
+        }
+      ]
+    },
+    {
+      "id": "mihomo-linux-x64",
+      "engine": "mihomo",
+      "name": "@qpjoy/electron-plugin-tunnel-engine-linux-x64",
+      "version": "0.1.6",
+      "platform": "linux",
+      "arch": "x64",
+      "packagePath": "electron-plugin/packages/tunnel-engines/linux-x64",
+      "files": [
+        {
+          "path": "resources/engine/linux-x64/mihomo.gz",
+          "size": 13533173,
+          "sha256": "57480be088b4e3e577ad129a709c2548794b09f04f130957c4e2ab11cf9a4943",
+          "kind": "executable"
+        }
+      ],
+      "archive": {
+        "url": "https://registry.npmjs.org/@qpjoy/electron-plugin-tunnel-engine-linux-x64/-/electron-plugin-tunnel-engine-linux-x64-0.1.6.tgz",
+        "size": 13502496,
+        "sha256": "6137111309c139bf8b24096012eeae8df4381ec0a01fe461c3d16bda455d6406",
+        "integrity": "sha512-ABc8/ks9JZRchyeCiEvQCVLUtyCmf1srhPfYyq93VA06o5XUAgAX1hNwWUXphYiUbSl7ZWaw1uUlnVGvtA/xHw=="
+      },
+      "license": "GPL-3.0-only",
+      "upstreamVersion": "1.19.24",
+      "additionalFiles": [
+        {
+          "path": "resources/engine/linux-x64/COPYING",
+          "source": "licenses/mihomo-GPL-3.0.txt",
+          "kind": "license",
+          "size": 35149,
+          "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+        },
+        {
+          "path": "resources/engine/linux-x64/THIRD_PARTY_NOTICES.md",
+          "source": "licenses/mihomo-NOTICES.md",
+          "kind": "license",
+          "size": 1454,
+          "sha256": "c885e01ae4af56b77cb84203ad16fa969a61505a77ad919bd9a22bfbc9c763ac"
+        }
+      ]
+    },
+    {
+      "id": "mihomo-win32-x64",
+      "engine": "mihomo",
+      "name": "@qpjoy/electron-plugin-tunnel-engine-win32-x64",
+      "version": "0.1.6",
+      "platform": "win32",
+      "arch": "x64",
+      "packagePath": "electron-plugin/packages/tunnel-engines/win32-x64",
+      "files": [
+        {
+          "path": "resources/engine/win32-x64/mihomo.exe.gz",
+          "size": 19154755,
+          "sha256": "d9a6c8ef1785d4cb273708b9687ae628a2744d8e67f31f714b1f2f7f45755e46",
+          "kind": "executable"
+        }
+      ],
+      "archive": {
+        "url": "https://registry.npmjs.org/@qpjoy/electron-plugin-tunnel-engine-win32-x64/-/electron-plugin-tunnel-engine-win32-x64-0.1.6.tgz",
+        "size": 19115512,
+        "sha256": "d4f304b6ec9048bf8274c5ea90b41b97fa7242f565ad79769b7b945f187b0baf",
+        "integrity": "sha512-BHerw96ndxAN5AO988MEihdF/55ybs2GciA+7wI845WK1eEaeKTgz52X8eFQBXizs2/UviA+O1QMxwrEQM7A1w=="
+      },
+      "license": "GPL-3.0-only",
+      "upstreamVersion": "1.19.25",
+      "additionalFiles": [
+        {
+          "path": "resources/engine/win32-x64/COPYING",
+          "source": "licenses/mihomo-GPL-3.0.txt",
+          "kind": "license",
+          "size": 35149,
+          "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+        },
+        {
+          "path": "resources/engine/win32-x64/THIRD_PARTY_NOTICES.md",
+          "source": "licenses/mihomo-NOTICES.md",
+          "kind": "license",
+          "size": 1454,
+          "sha256": "c885e01ae4af56b77cb84203ad16fa969a61505a77ad919bd9a22bfbc9c763ac"
+        }
+      ]
+    },
+    {
+      "id": "wireguard-darwin-arm64",
+      "engine": "wireguard",
+      "name": "@qpjoy/electron-core-wireguard-engine-darwin-arm64",
+      "version": "0.1.2",
+      "platform": "darwin",
+      "arch": "arm64",
+      "packagePath": "electron-plugin/packages/wireguard-engines/darwin-arm64",
+      "files": [
+        {
+          "path": "resources/wireguard/darwin-arm64/COPYING",
+          "size": 18092,
+          "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+          "kind": "license"
+        },
+        {
+          "path": "resources/wireguard/darwin-arm64/README.md",
+          "size": 149,
+          "sha256": "bac7db087a9dd465e7e975375d04b6b02ec953b670d6392de359d712399e878b",
+          "kind": "readme"
+        },
+        {
+          "path": "resources/wireguard/darwin-arm64/WIREGUARD_GO_LICENSE",
+          "size": 1023,
+          "sha256": "91276db973f25602d1aa43491f59cbc84cb88e6f151e1d0cc82a755563ce0195",
+          "kind": "license"
+        },
+        {
+          "path": "resources/wireguard/darwin-arm64/wg",
+          "size": 105024,
+          "sha256": "5c43ca317fbada848fd4ef2f49da59d41797f57c037582f108923f7b1b025f62",
+          "kind": "executable"
+        },
+        {
+          "path": "resources/wireguard/darwin-arm64/wg-quick",
+          "size": 16378,
+          "sha256": "b4c4cff66b461daebd00e60a63fb7f7f1c927a882f8bf98af84aac08aeb39b23",
+          "kind": "executable"
+        },
+        {
+          "path": "resources/wireguard/darwin-arm64/wireguard-go",
+          "size": 3113314,
+          "sha256": "c62a563ac888d8c6ca9895ee6f7ac5e7297171f20bc7e1c7e0ec4d6d21415337",
+          "kind": "executable"
+        }
+      ],
+      "archive": {
+        "url": "https://registry.npmjs.org/@qpjoy/electron-core-wireguard-engine-darwin-arm64/-/electron-core-wireguard-engine-darwin-arm64-0.1.2.tgz",
+        "size": 1386592,
+        "sha256": "b1147dbb9150b6d02a2f539fef9e38227a39c89d44ddcea2026cc79c1f5cb011",
+        "integrity": "sha512-D2/GaoWFyaozILsu7BExHZ1qlKB7m9k2eKVsdNU5Fuw2BR9r2kjAR1f1aN8Q7Iaa+pUaXIP3uTWujaPU4Btlow=="
+      },
+      "license": "GPL-2.0-only AND MIT",
+      "upstreamVersion": "See the pinned platform package README and notices",
+      "additionalFiles": []
+    },
+    {
+      "id": "wireguard-darwin-x64",
+      "engine": "wireguard",
+      "name": "@qpjoy/electron-core-wireguard-engine-darwin-x64",
+      "version": "0.1.2",
+      "platform": "darwin",
+      "arch": "x64",
+      "packagePath": "electron-plugin/packages/wireguard-engines/darwin-x64",
+      "files": [
+        {
+          "path": "resources/wireguard/darwin-x64/COPYING",
+          "size": 18092,
+          "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+          "kind": "license"
+        },
+        {
+          "path": "resources/wireguard/darwin-x64/README.md",
+          "size": 163,
+          "sha256": "f43bd6bac19d432bbd77ac70ea6a0d9c5beee92a15ab65192a180989892e35b7",
+          "kind": "readme"
+        },
+        {
+          "path": "resources/wireguard/darwin-x64/WIREGUARD_GO_LICENSE",
+          "size": 1023,
+          "sha256": "91276db973f25602d1aa43491f59cbc84cb88e6f151e1d0cc82a755563ce0195",
+          "kind": "license"
+        },
+        {
+          "path": "resources/wireguard/darwin-x64/wg",
+          "size": 83704,
+          "sha256": "dbbc12ba0d8f88a3a4f8e696a9b09c6bce5d1f00cd20b449766ac8395afc45c2",
+          "kind": "executable"
+        },
+        {
+          "path": "resources/wireguard/darwin-x64/wireguard-go",
+          "size": 3298160,
+          "sha256": "356f1384060302a5a8925b80ae0a225c7ebad45b62a850b1ad31a352120c01de",
+          "kind": "executable"
+        }
+      ],
+      "archive": {
+        "url": "https://registry.npmjs.org/@qpjoy/electron-core-wireguard-engine-darwin-x64/-/electron-core-wireguard-engine-darwin-x64-0.1.2.tgz",
+        "size": 1460305,
+        "sha256": "d3ec9796233ab95cb1e1a52954ef8077a90091177491e8f71e87349924de4860",
+        "integrity": "sha512-WtofFiEYgvQUl13kzIAy76Qy8XeUXG8EPTh61t7hgsii4slwtkjEzOhQ360M1nT2EtRmzWoVBpRBLIBo8Q6HmA=="
+      },
+      "license": "GPL-2.0-only AND MIT",
+      "upstreamVersion": "See the pinned platform package README and notices",
+      "additionalFiles": []
+    },
+    {
+      "id": "wireguard-linux-arm64",
+      "engine": "wireguard",
+      "name": "@qpjoy/electron-core-wireguard-engine-linux-arm64",
+      "version": "0.1.2",
+      "platform": "linux",
+      "arch": "arm64",
+      "packagePath": "electron-plugin/packages/wireguard-engines/linux-arm64",
+      "files": [
+        {
+          "path": "resources/wireguard/linux-arm64/COPYING",
+          "size": 18092,
+          "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+          "kind": "license"
+        },
+        {
+          "path": "resources/wireguard/linux-arm64/README.md",
+          "size": 158,
+          "sha256": "3fe21424bec4fda7b5fd9e94a42051eac4580fb20118db1a07e6068edac42263",
+          "kind": "readme"
+        },
+        {
+          "path": "resources/wireguard/linux-arm64/wg",
+          "size": 690472,
+          "sha256": "1d9726c51b350ccc76aabaa6a38ad25d12f20de4c21f9923441238e3665d1b1f",
+          "kind": "executable"
+        },
+        {
+          "path": "resources/wireguard/linux-arm64/wg-quick",
+          "size": 13784,
+          "sha256": "c557b7d6dc9d9cb7d29026666686cdbc6b92804d9232ac8bae1b58fabd4dcf6d",
+          "kind": "executable"
+        }
+      ],
+      "archive": {
+        "url": "https://registry.npmjs.org/@qpjoy/electron-core-wireguard-engine-linux-arm64/-/electron-core-wireguard-engine-linux-arm64-0.1.2.tgz",
+        "size": 295982,
+        "sha256": "2b6c3953ed1c32846db60515c0a931fed953cbfc0a2741d4f0e7c8dbf0818934",
+        "integrity": "sha512-OrDGG4bXF82CE+bvf2k14zq/V2jvM+t1MzEj6EsvcPoWdQiSb9lEbkNxWGtv/+qhNMrQL9caB6hSgCI6tGGkhw=="
+      },
+      "license": "GPL-2.0-only",
+      "upstreamVersion": "See the pinned platform package README and notices",
+      "additionalFiles": []
+    },
+    {
+      "id": "wireguard-linux-x64",
+      "engine": "wireguard",
+      "name": "@qpjoy/electron-core-wireguard-engine-linux-x64",
+      "version": "0.1.2",
+      "platform": "linux",
+      "arch": "x64",
+      "packagePath": "electron-plugin/packages/wireguard-engines/linux-x64",
+      "files": [
+        {
+          "path": "resources/wireguard/linux-x64/COPYING",
+          "size": 18092,
+          "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+          "kind": "license"
+        },
+        {
+          "path": "resources/wireguard/linux-x64/README.md",
+          "size": 156,
+          "sha256": "7687bac2c43ceb31bb876bbe993cc99859188fd9857eb6810d94ac62e371e582",
+          "kind": "readme"
+        },
+        {
+          "path": "resources/wireguard/linux-x64/wg",
+          "size": 632328,
+          "sha256": "11c6f10351bdc5dd7507aa9a2fe01cae49c69b602696438821d7b2223e98ea69",
+          "kind": "executable"
+        },
+        {
+          "path": "resources/wireguard/linux-x64/wg-quick",
+          "size": 13784,
+          "sha256": "c557b7d6dc9d9cb7d29026666686cdbc6b92804d9232ac8bae1b58fabd4dcf6d",
+          "kind": "executable"
+        }
+      ],
+      "archive": {
+        "url": "https://registry.npmjs.org/@qpjoy/electron-core-wireguard-engine-linux-x64/-/electron-core-wireguard-engine-linux-x64-0.1.2.tgz",
+        "size": 278749,
+        "sha256": "aaad5635d506121f529889827dd30739fcfe14dc56a3d5404b188d8517174dca",
+        "integrity": "sha512-zymy+plOzywPmApTxryQFN5MmnPpddxFTP/hDVrJgKmTuC1eA2QWlGt24v1AxhK5ZIBdO1mMzpaRBJYep8owFQ=="
+      },
+      "license": "GPL-2.0-only",
+      "upstreamVersion": "See the pinned platform package README and notices",
+      "additionalFiles": []
+    },
+    {
+      "id": "wireguard-win32-x64",
+      "engine": "wireguard",
+      "name": "@qpjoy/electron-core-wireguard-engine-win32-x64",
+      "version": "0.1.2",
+      "platform": "win32",
+      "arch": "x64",
+      "packagePath": "electron-plugin/packages/wireguard-engines/win32-x64",
+      "files": [
+        {
+          "path": "resources/wireguard/win32-x64/COPYING",
+          "size": 18092,
+          "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+          "kind": "license"
+        },
+        {
+          "path": "resources/wireguard/win32-x64/README.md",
+          "size": 115,
+          "sha256": "1fe1ee7c396ea8d9812ee9697e9a3bd213c248e77e5238a5efd290cf7cf8deea",
+          "kind": "readme"
+        },
+        {
+          "path": "resources/wireguard/win32-x64/wg.exe",
+          "size": 140408,
+          "sha256": "ca153177e2bfaa144f69c433b685c4c26630473909e18c56e88509f48277a790",
+          "kind": "executable"
+        },
+        {
+          "path": "resources/wireguard/win32-x64/wireguard.exe",
+          "size": 9257080,
+          "sha256": "34947bf9c4afe05c5223ebf151458e7dd3bf0fa05144413a1e0143b056109c51",
+          "kind": "executable"
+        }
+      ],
+      "archive": {
+        "url": "https://registry.npmjs.org/@qpjoy/electron-core-wireguard-engine-win32-x64/-/electron-core-wireguard-engine-win32-x64-0.1.2.tgz",
+        "size": 3513876,
+        "sha256": "1475b040fbc8faefd77fab3c011fd2742de213efbde9b0da23b6a86d66849122",
+        "integrity": "sha512-UpXqxSaAoA3b56svZitSpdXG0RfwGnrC5dqmfLfSe6gBWc7hZiNJbEaS66zjQEGRLl6hEcyAehz3ACd6ysRZ7Q=="
+      },
+      "license": "GPL-2.0-only",
+      "upstreamVersion": "See the pinned platform package README and notices",
+      "additionalFiles": []
+    }
+  ]
+}

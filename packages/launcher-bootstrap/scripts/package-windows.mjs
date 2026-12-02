@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { verifyCore } from '../../launcher-runtime/src/config.mjs';
 import { OPENVPN_WINDOWS_ARTIFACT } from '../../launcher-runtime/src/windows-openvpn.mjs';
 import { buildElevationHelper } from './build-elevation-helper.mjs';
+import { prepareClientEngines } from '../../../scripts/lib/engine-artifacts.mjs';
 
 if (process.platform !== 'win32') throw new Error('此打包命令只为当前 Windows 平台收集已验证的 Node 运行时。');
 if (Number(process.versions.node.split('.')[0]) < 22 || (Number(process.versions.node.split('.')[0]) === 22 && Number(process.versions.node.split('.')[1]) < 12)) throw new Error('便携包要求 Node.js 22.12+。');
@@ -17,10 +18,11 @@ const options = {};
 const args = process.argv.slice(2);
 while (args.length) {
   const flag = args.shift();
-  if (!['--core-dir','--postgres-dir','--v1-root'].includes(flag) || !args.length || options[flag]) throw new Error('用法：package-windows.mjs --core-dir <独立Core制品> --postgres-dir <已校验PG目录> --v1-root <v1只读目录>');
+  if (flag === '--engine-offline' && !options[flag]) { options[flag] = true; continue; }
+  if (!['--core-dir','--postgres-dir','--v1-root','--engine-cache-dir'].includes(flag) || !args.length || args[0].startsWith('--') || options[flag]) throw new Error('用法：package-windows.mjs --core-dir <Core制品> --postgres-dir <已校验PG目录> [--engine-offline] [--engine-cache-dir <缓存>] [--v1-root <可选旧版只读来源>]');
   options[flag] = resolve(args.shift());
 }
-if (!options['--core-dir'] || !options['--postgres-dir'] || !options['--v1-root']) throw new Error('必须提供已构建 Core、PostgreSQL 和 v1 只读来源。');
+if (!options['--core-dir'] || !options['--postgres-dir']) throw new Error('必须提供已构建 Core 和 PostgreSQL。');
 const core = await verifyCore(options['--core-dir']);
 if (core.build.platform !== process.platform || core.build.arch !== process.arch) throw new Error('Core 平台不匹配。');
 const downloads = join(root,'.state','downloads');
@@ -34,9 +36,11 @@ if (!openvpnArtifact || openvpnArtifact.sha256 !== OPENVPN_WINDOWS_ARTIFACT.sha2
     || openvpnArtifact.version !== OPENVPN_WINDOWS_ARTIFACT.version) throw new Error('OpenVPN 制品清单与执行器固定版本不符。');
 const postgresVersion = await run(join(options['--postgres-dir'],'bin','postgres.exe'),['--version'],{windowsHide:true});
 if (!/16\.16\b/.test(postgresVersion.stdout)) throw new Error('PostgreSQL 版本与清单不符。');
-const wgSource = join(options['--v1-root'],'electron-plugin','packages','wireguard-engines','win32-x64','resources','wireguard','win32-x64');
+const engineArtifacts = await prepareClientEngines({ platform: process.platform, arch: process.arch, engines: ['wireguard'],
+  sourceRoot: options['--v1-root'], cacheDir: options['--engine-cache-dir'], offline: Boolean(options['--engine-offline']) });
+const wgSource = engineArtifacts.packages.find(entry => entry.engine === 'wireguard').resourcesDirectory;
 for (const [file,hash] of Object.entries({'wireguard.exe':'34947bf9c4afe05c5223ebf151458e7dd3bf0fa05144413a1e0143b056109c51','wg.exe':'ca153177e2bfaa144f69c433b685c4c26630473909e18c56e88509f48277a790'})) {
-  if (await digest(join(wgSource,file)) !== hash) throw new Error(`WireGuard 只读来源摘要不符：${file}`);
+  if (await digest(join(wgSource,file)) !== hash) throw new Error(`WireGuard 平台制品与执行器固定版本不符：${file}`);
 }
 const metadata = JSON.parse(await readFile(join(packageRoot,'package.json'),'utf8'));
 const stamp = new Date().toISOString().replace(/[-:.TZ]/g,'');
@@ -64,6 +68,10 @@ for (const name of ['styles.css','tokens.css','select.css','select.js']) {
 await mkdir(join(destination,'inventory'),{recursive:true});
 await cp(join(root,'inventory','launcher-reuse.json'),join(destination,'inventory','launcher-reuse.json'));
 await cp(join(root,'inventory','launcher-runtime-artifacts.json'),join(destination,'inventory','launcher-runtime-artifacts.json'));
+await cp(join(root,'inventory','client-engine-artifacts.json'),join(destination,'inventory','client-engine-artifacts.json'));
+await writeFile(join(destination,'inventory','client-engine-receipt.json'),JSON.stringify({schemaVersion:1,
+  manifestDigest:engineArtifacts.manifestDigest,platform:process.platform,arch:process.arch,
+  packages:engineArtifacts.packages.map(({engine,name,version,files})=>({engine,name,version,files}))},null,2)+'\n');
 await mkdir(join(destination,'runtime'),{recursive:true});
 await cp(process.execPath,join(destination,'runtime','node.exe'));
 await cp(process.execPath,join(destination,'runtime','qp-gateway.exe'));
