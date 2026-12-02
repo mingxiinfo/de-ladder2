@@ -1,0 +1,31 @@
+{
+  "name": "@qpjoy/electron-core-wireguard",
+  "version": "2.3.19",
+  "private": true,
+  "description": "WireGuard mesh profile contracts and config rendering helpers for QPJoy HDO.",
+  "license": "UNLICENSED",
+  "type": "commonjs",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "README.md",
+    "dist"
+  ],
+  "scripts": {
+    "build": "node ../../../../../packages/h2i-client-adapter/scripts/build-engines.mjs"
+  },
+  "keywords": [
+    "wireguard",
+    "mesh",
+    "vpn",
+    "hdo",
+    "qpjoy"
+  ]
+}

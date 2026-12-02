@@ -1,10 +1,16 @@
 import { lstat,readFile,realpath } from 'node:fs/promises';
 import { join,isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { currentClientArtifacts, clientRepository } from './client-artifacts.mjs';
 
 /** Development imports are limited to the three public, already-built packages. */
-export async function loadClientEngine({sourceRoot,platform=process.platform,load=value=>import(value)}={}) {
-  if(!sourceRoot)return {core:await load('@qpjoy/mx-launcher-core'),wireguardCore:await load('@qpjoy/electron-core-wireguard'),wireguard:platform==='win32'?await load('@qpjoy/electron-launcher/wireguard'):{}};
+export async function loadClientEngine({sourceRoot,platform=process.platform,packaged=false,repository=clientRepository,load=value=>import(value)}={}) {
+  if(!sourceRoot&&packaged)return {core:await load('@qpjoy/mx-launcher-core'),wireguardCore:await load('@qpjoy/electron-core-wireguard'),wireguard:platform==='win32'?await load('@qpjoy/electron-launcher/wireguard'):{}};
+  if(!sourceRoot){
+    const artifacts=await currentClientArtifacts(repository),result={wireguard:{}};
+    for(const item of artifacts.definitions)if(item.key!=='wireguard'||platform==='win32')result[item.key]=await load(pathToFileURL(join(item.root,item.entry)).href);
+    return result;
+  }
   if(!isAbsolute(sourceRoot))throw new Error('--source-root / QP_TUNNEL_SOURCE_ROOT 必须是 v1 的绝对路径。');
   const root=await realpath(sourceRoot),launcher=join(root,'electron-dock','mx-launcher');
   const definitions=[['core','@qpjoy/mx-launcher-core',join(launcher,'packages/launcher-core'),'dist/index.js'],

@@ -28,7 +28,7 @@ export function registerNativeH2iBridge({ipcMain,window,dialog,pageUrl,core,wire
         const candidate=await importer(selected.filePaths[0]);
         const confirm=await dialog.showMessageBox(window,{type:'question',buttons:['取消','信任并导入'],defaultId:0,cancelId:0,
           title:'核对连接资料',message:`${candidate.profile.deploymentId}\n${candidate.profile.config.bootstrapApiBaseUrl}`,
-          detail:`仅在连接资料来自可信管理员时导入。请通过可信渠道核对 CA SHA256：\n${candidate.profile.trust.caFingerprint}\n此 CA 只用于本客户端的该入口，不安装至系统。`});
+          detail:`仅在连接资料来自可信管理员时导入。请通过可信渠道核对 CA SHA256：\n${candidate.profile.trust.caFingerprint}\n此 CA 只用于本客户端的该入口，不安装至系统。${candidate.profile.config.apiAddresses?.length?`\nAPI 备用地址：${candidate.profile.config.apiAddresses.join('、')}；仍校验同一域名和 CA，不自动切换 VPN。`:''}`});
         if(confirm.response!==1)return view();
         await client?.close();
         imported=candidate;client=clientFactory({imported,core,wireguard});

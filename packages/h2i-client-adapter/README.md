@@ -2,7 +2,7 @@
 
 状态：2026-12-03，已有独立客户端界面、导入、本地账号 SDK 登录、MinCave 应用/设备访问、Windows 管理员 GUI 的独立 WG/NRPT 执行器，以及 macOS 开发执行器。macOS 目前通过 Windows 上的命令、归属边界与状态 fixture 检查，尚未在真实 Mac 完成联网验收；没有安装常驻客户端 helper。
 
-本包从 v1 的已构建 `launcher-core` 和 `electron-launcher/wireguard` 调用原有 enrollment、snapshot、WireGuard 和 NRPT 引擎，不启动旧版 `main-runtime.cjs`。界面参考 MinCave 的浅色布局，显示品牌统一为 QP Tunnel，使用本仓原创马形标识；本地账号界面属于新 overlay。没有修改或复制维护版业务源码。新的 Windows 分发使用已核对官方 SHA-256 的 Electron 45.5.0；运行时路径由构建参数明确传入。
+本包默认从本仓 `architecture/mx-launcher/` 编译 `launcher-core`、`electron-core-wireguard` 和最小 `electron-launcher/wireguard` 公开模块，复用 enrollment、snapshot 与 WireGuard 契约；不启动旧版 `main-runtime.cjs`。Windows/macOS 网络操作继续由本包独立执行器控制。界面与品牌保持 QP Tunnel Connect。源码来自固定 prod 提交，各最小包的 `SOURCE.md` 记录来源和收窄范围；没有引入旧客户端主进程或多平台引擎二进制。
 
 ## 运行
 
@@ -10,16 +10,20 @@
 
 ```sh
 npm run setup:desktop
-npm run connect:dev -- --source-root /absolute/path/to/claude-de-llaaddddeerr
+npm run connect:setup
+npm run connect:build
+npm run connect:dev
 ```
 
-`--source-root` 也可使用环境变量 `QP_TUNNEL_SOURCE_ROOT`。必须指向已经有公共构建制品的 v1 根目录，启动过程仅只读导入，不执行 v1 构建、不复制源码。Mac 所需为 `electron-dock/mx-launcher/packages/launcher-core/{package.json,dist/}` 和 `electron-plugin/packages/electron-core-wireguard/{package.json,dist/}`；它们是 JavaScript，不能把 Windows Electron/WireGuard EXE 当作 Mac 运行时。Windows 还使用 `electron-launcher/dist/wireguard.js` 及其既有依赖解析。`setup:desktop` 安装当前操作系统的 Electron；切换系统时不要沿用另一系统的 `node_modules`。
+`connect:setup` 按固定 lock 安装 TypeScript 与 Node 类型；`connect:build` 只编译三份公开源码，不执行旧项目的 install/prepack 脚本，也不安装系统网络。输出在 `.state/client-engines/`：源码输入与编译器记录摘要，完整输出逐文件核验后才更新 current 指针。`connect:dev` 会检查并构建本仓制品，相同输入复用已校验的结果；缺文件、重定向或摘要改变时拒绝加载。生成的三包包含独立 `node_modules` 闭包，可移动，不依赖外部工作区。
+
+兼容旧制品时仍可显式传 `--source-root <旧 v1 的绝对路径>`，或设置 `QP_TUNNEL_SOURCE_ROOT`。该模式只读导入 v1 已构建的公共包，不构建或修改 v1。默认开发无需该参数；请清除遗留环境变量后使用本仓来源。`setup:desktop` 安装当前操作系统的 Electron；切换系统时不要沿用另一系统的 `node_modules`，Windows EXE 不能作为 Mac 运行时。
 
 Mac 的联网依赖：
 
 ```sh
 brew install wireguard-tools wireguard-go bash
-npm run connect:dev -- --source-root /absolute/path/to/claude-de-llaaddddeerr
+npm run connect:dev
 ```
 
 首期还要求 macOS 自带可验证的 `/usr/bin/lockf`；启动时会检测，没有该系统工具则明确禁用联网，不回退为自制锁。不能假设所有旧版 macOS 都提供它。并发操作使用 [Apple lockf 的文件描述符模式](https://github.com/apple-oss-distributions/shell_cmds/blob/main/lockf/lockf.1)，锁文件始终保留，进程退出或崩溃由内核释放；隧道进程和状态 observer 不继承锁，因此不受 PID 复用或遗留锁目录影响。
@@ -34,18 +38,22 @@ Mac 验收需在独立机器实际完成：连接授权→握手/目标路由/�
 
 ```powershell
 node --test packages/h2i-client-adapter/test/*.test.mjs
-node packages/h2i-client-adapter/scripts/build-overlay.mjs --source-root <v1仓库绝对路径> --electron-dir <已校验Electron目录> --rcedit <rcedit.exe路径>
+node packages/h2i-client-adapter/scripts/build-overlay.mjs --electron-dir <已校验Electron目录> --rcedit <rcedit.exe路径>
 ```
 
 运行结果中的 `QP Tunnel Connect.exe`。在 QP Tunnel Internal 导出 JSON 连接资料，通过客户端“导入连接资料”选择；核对入口和 CA 指纹后使用本地账号登录。初期管理操作不开放，管理员账号仍可正常读取授权应用。当前导入资料只保存在进程内存，重启需重新导入；密码、SDK token、lease capability 不向渲染进程返回或写盘。
 
 Windows 首期联网需要管理员启动 GUI，并已将官方 WireGuard 安装到 `C:\Program Files\WireGuard`。客户端核对二进制 Authenticode 签名和目录权限；非管理员给出重启说明，不自动提权。点击“连接内网”后核对该部署与 DNS 范围，只有 SDK 授权、snapshot 校验和 Domestic peer 实际应用通过后才执行本机网络变更。
 
-构建只读复制明确列出的公开构建制品，不运行 v1 安装或构建。输出在本仓 `dist/`，包含自带 Electron、选定依赖与 `client-build-manifest.json` 的来源版本/文件 SHA256。manifest 记录所选构建文件，不宣称 v1 工作树干净，也不宣称已有 dist 与当前源码完全等价。Windows 包不能直接作为 macOS 包使用。
+构建默认编译本仓源码，再复制明确列出的公开制品。输出在本仓 `dist/`，包含自带 Electron、三包依赖和 `client-build-manifest.json`；清单记录编译输入摘要、引擎清单摘要和最终文件 SHA256。显式旧 `--source-root` 模式仍只复制选定制品，清单不宣称旧工作树干净或 dist 与源码等价。Windows 包不能直接作为 macOS 包使用。
 
-`--rcedit` 仅修改新产物的 EXE 图标和产品信息，再计算最终文件摘要；输入 Electron 目录保持只读。未提供 `--electron-dir` 时保留旧构建兼容入口，使用 v1 已有 Electron，不能据此声称产物使用了 45.5.0；实际版本和 PE 品牌处理结果记在 manifest。当前产物未签名。
+`--rcedit` 仅修改新产物的 EXE 图标和产品信息，再计算最终文件摘要；输入 Electron 目录保持只读。未提供 `--electron-dir` 时默认使用本仓 `launcher-desktop` 安装的 Electron；只有显式旧 source-root 模式使用 v1 的 Electron。实际版本和 PE 品牌处理结果记在 manifest，当前产物未签名。
 
 连接资料 schema 为服务端 `nativeH2iClientProfile(runtime)` 的输出，并包含 `trust.caPem`（公共 CA）、`trust.caFingerprint`、`network` 范围。也可通过 `importClientProfileFiles(profileFile, caFile)` 显式指定独立公共 CA 文件。导入是对可信管理员资料的本地信任决策，不是文件签名验证。
+
+连接资料可选 `config.apiAddresses: ["192.0.2.10", "192.0.2.11"]`，最多 8 个不重复 IPv4 地址。它们必须是管理员明确配置、提供同一 HTTPS 域名/CA 和同一部署 API 的入口。默认仍先查原域名 DNS；请求失败后尝试这些地址并在内存记住成功地址，Host、SNI、端口与 CA 不变。GET 可因连接失败换址；密码和其他写请求只在无凭据 TLS 探测选址后发送一次，不因丢响应重放。HTTP 401 等状态不触发换址。导入对话框显示备用地址。
+
+这项能力只选择 API 连接地址，不修改 WireGuard 对端、密钥、租约或 DNS/NRPT，不表示已实现 VPN 跨 Domestic 容灾。已有单地址资料无需修改；当前服务端导出仍保持其既有单入口配置。
 
 ## 安全与真实状态
 

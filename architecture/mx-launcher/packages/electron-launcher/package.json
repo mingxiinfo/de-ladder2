@@ -1,0 +1,20 @@
+{
+  "name": "@qpjoy/electron-launcher",
+  "version": "2.3.19",
+  "private": true,
+  "type": "module",
+  "description": "Reviewed WireGuard public wrapper only; no legacy Electron main process.",
+  "exports": {
+    "./wireguard": {
+      "types": "./dist/wireguard.d.ts",
+      "import": "./dist/wireguard.js"
+    }
+  },
+  "files": [
+    "src",
+    "dist"
+  ],
+  "scripts": {
+    "build": "node ../../../../packages/h2i-client-adapter/scripts/build-engines.mjs"
+  }
+}

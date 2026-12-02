@@ -3,6 +3,7 @@ import { connect,checkServerIdentity } from 'node:tls';
 import { isIP } from 'node:net';
 import { X509Certificate } from 'node:crypto';
 import { fingerprint } from './profile.mjs';
+import { createApiAddressSelector } from './api-addresses.mjs';
 
 function destination(imported,input) {
   const origin=new URL(imported.profile.config.bootstrapApiBaseUrl),url=new URL(input,origin);
@@ -28,32 +29,68 @@ function approvedOrigin(imported,value){
 }
 
 /** FetchLike accepted by launcher-core. It never follows redirects or uses proxy ENV. */
-export function createPinnedFetch(imported,{timeoutMs=15000,maxResponseBytes=1024*1024}={}) {
+export function createPinnedFetch(imported,{timeoutMs=15000,maxResponseBytes=1024*1024,lookup}={}) {
   const agent=new Agent({...tlsOptions(imported),keepAlive:true,maxSockets:4});
+  const selector=createApiAddressSelector(imported.profile.config.apiAddresses),fallback=!!imported.profile.config.apiAddresses?.length;
+  const probes=new Set();let closed=false;
+  const aborted=()=>Object.assign(new Error('Native request was aborted'),{name:'AbortError'});
+  const timedOut=()=>Object.assign(new Error('Native API request timed out'),{code:'ETIMEDOUT'});
+  function probe(url,target,signal,remaining){
+    return new Promise((resolve,reject)=>{
+      let done=false;
+      const socket=connect({host:target??url.hostname.replace(/^\[|\]$/g,''),port:Number(url.port||443),...tlsOptions(imported),...(lookup?{lookup}:{})});
+      probes.add(socket);
+      const finish=error=>{if(done)return;done=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);probes.delete(socket);socket.destroy();error?reject(error):resolve();};
+      const timer=setTimeout(()=>finish(timedOut()),remaining),abort=()=>finish(aborted());
+      socket.once('error',finish);socket.once('secureConnect',()=>finish(socket.authorized?null:new Error('API TLS peer is not authorized')));
+      if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
+    });
+  }
   const fetch=async(input,options={})=>{
+    if(closed)throw new Error('Native transport is closed');
     const url=destination(imported,input),method=options.method??'GET';
     if(!['GET','POST','PATCH','DELETE'].includes(method))throw new Error('Unsupported native request method');
     const headers={...options.headers};
-    if(Object.keys(headers).some(key=>['host','connection','proxy-authorization'].includes(key.toLowerCase())))throw new Error('Connection headers cannot override the imported origin');
+    if(Object.keys(headers).some(key=>['host','connection','proxy-authorization','content-length','transfer-encoding'].includes(key.toLowerCase())))throw new Error('Connection or body framing headers cannot override the imported request');
     const body=options.body??null;
     if(body!==null&&(typeof body!=='string'||Buffer.byteLength(body)>65536))throw new Error('Native API request body is invalid or too large');
-    return new Promise((resolve,reject)=>{
+    if(body!==null)headers['Content-Length']=String(Buffer.byteLength(body));
+    const deadline=Date.now()+timeoutMs;
+    const once=(target,attemptMs=deadline-Date.now())=>new Promise((resolve,reject)=>{
       let settled=false;
-      const finish=(error,value)=>{if(settled)return;settled=true;options.signal?.removeEventListener('abort',abort);error?reject(error):resolve(value);};
-      const req=request(url,{method,headers,agent,...tlsOptions(imported)},res=>{
+      const finish=(error,value)=>{if(settled)return;settled=true;clearTimeout(timer);options.signal?.removeEventListener('abort',abort);error?reject(error):resolve(value);};
+      const req=request(url,{method,headers:{...headers,Host:url.host},agent,...tlsOptions(imported),...(target?{hostname:target}:{}),...(lookup?{lookup}:{})},res=>{
         const chunks=[];let size=0;
-        res.on('data',chunk=>{size+=chunk.length;if(size>maxResponseBytes){req.destroy(new Error('Native API response is too large'));return;}chunks.push(chunk);});
+        res.on('data',chunk=>{size+=chunk.length;if(size>maxResponseBytes){req.destroy(Object.assign(new Error('Native API response is too large'),{code:'NATIVE_RESPONSE_LIMIT'}));return;}chunks.push(chunk);});
         res.on('error',error=>finish(error));
         res.on('end',()=>{const text=Buffer.concat(chunks).toString('utf8'),status=res.statusCode??0;
           finish(null,{status,ok:status>=200&&status<300,headers:res.headers,text:async()=>text,json:async()=>JSON.parse(text)});});
       });
-      const abort=()=>req.destroy(Object.assign(new Error('Native request was aborted'),{name:'AbortError'}));
-      req.on('error',error=>finish(error));req.setTimeout(timeoutMs,()=>req.destroy(new Error('Native API request timed out')));
+      const abort=()=>req.destroy(aborted()),timer=setTimeout(()=>req.destroy(timedOut()),Math.max(1,Math.min(attemptMs,deadline-Date.now())));
+      req.on('error',error=>finish(error));
       if(options.signal?.aborted){abort();return;}options.signal?.addEventListener('abort',abort,{once:true});
       req.end(body);
     });
+    if(!fallback)return once(null);
+    let last;
+    for(const target of selector.targets()){
+      if(closed)throw new Error('Native transport is closed');
+      if(options.signal?.aborted)throw aborted();
+      const remaining=deadline-Date.now();if(remaining<=0)throw last??timedOut();
+      if(method!=='GET'){
+        // Select using a credential-free TLS handshake. Once an HTTP write is
+        // submitted it is never replayed, including lost responses and resets.
+        try{await probe(url,target,options.signal,Math.min(remaining,Math.max(250,Math.floor(timeoutMs/(selector.targets().length+1)))));}
+        catch(error){if(error.name==='AbortError')throw error;last=error;continue;}
+        selector.remember(target);
+        try{return await once(target);}catch(error){selector.forget();throw error;}
+      }
+      try{const response=await once(target,Math.min(remaining,Math.max(250,Math.floor(timeoutMs/(selector.targets().length+1)))));selector.remember(target);return response;}
+      catch(error){if(error.name==='AbortError'||error.code==='NATIVE_RESPONSE_LIMIT')throw error;last=error;}
+    }
+    selector.forget();throw last??new Error('No approved API address is reachable');
   };
-  fetch.close=()=>agent.destroy();
+  fetch.close=()=>{closed=true;agent.destroy();for(const socket of probes)socket.destroy(new Error('Native transport is closed'));};
   return fetch;
 }
 

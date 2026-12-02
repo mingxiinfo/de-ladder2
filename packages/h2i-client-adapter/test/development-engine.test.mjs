@@ -1,8 +1,8 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import { mkdtemp,mkdir,writeFile,rm } from 'node:fs/promises';import { tmpdir } from 'node:os';import { join } from 'node:path';
 import { loadClientEngine } from '../src/development-engine.mjs';import { developmentOptions } from '../scripts/dev.mjs';
-test('development requires explicit absolute source root and refuses unknown arguments',()=>{
-  assert.throws(()=>developmentOptions([],{}),/source-root/);assert.throws(()=>developmentOptions(['--source-root','relative'],{}),/绝对/);assert.throws(()=>developmentOptions(['--shell','echo'],{}),/用法/);
+test('development defaults to this repository and retains explicit absolute legacy source roots',()=>{
+  assert.deepEqual(developmentOptions([],{}),{sourceRoot:undefined});assert.throws(()=>developmentOptions(['--source-root','relative'],{}),/绝对/);assert.throws(()=>developmentOptions(['--shell','echo'],{}),/用法/);
   assert.equal(developmentOptions(['--source-root',tmpdir()],{}).sourceRoot,tmpdir());assert.equal(developmentOptions([],{QP_TUNNEL_SOURCE_ROOT:tmpdir()}).sourceRoot,tmpdir());
 });
 test('Mac development loads only public prebuilt core artifacts, without needing the Windows launcher or native engine',async t=>{

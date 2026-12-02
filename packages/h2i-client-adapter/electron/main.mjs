@@ -13,7 +13,7 @@ const directory=dirname(fileURLToPath(import.meta.url));
 const sourceIndex=process.argv.indexOf('--source-root');
 const sourceRoot=sourceIndex<0?process.env.QP_TUNNEL_SOURCE_ROOT:process.argv[sourceIndex+1];
 if(sourceIndex>=0&&!sourceRoot)throw new Error('--source-root requires an absolute directory');
-const {core,wireguard,wireguardCore}=await loadClientEngine({sourceRoot});
+const {core,wireguard,wireguardCore}=await loadClientEngine({sourceRoot,packaged:app.isPackaged});
 app.setName('QP Tunnel Connect');
 // Branding must not create a second profile or bypass the existing instance lock.
 app.setPath('userData', join(app.getPath('appData'), 'QPJoy Connect'));

@@ -26,6 +26,9 @@ export function importClientProfile(input,caPem=input?.trust?.caPem,{now=Date.no
   try{origin=new URL(config.bootstrapApiBaseUrl);}catch{throw new Error('A valid HTTPS profile origin is required');}
   if(origin.protocol!=='https:'||origin.username||origin.password||origin.pathname!=='/'||origin.search||origin.hash)throw new Error('A plain HTTPS profile origin is required');
   if(input.identity?.issuer!==`${origin.origin}/identity`||config.internalApiBaseUrl!==origin.origin||config.sdkGatewayBaseUrl!==origin.origin)throw new Error('Native SDK and identity origins must match the imported profile');
+  const apiAddresses=config.apiAddresses;
+  if(apiAddresses!==undefined&&(!Array.isArray(apiAddresses)||apiAddresses.length<1||apiAddresses.length>8||new Set(apiAddresses).size!==apiAddresses.length
+    ||apiAddresses.some(value=>typeof value!=='string'||isIP(value)!==4||Number(value.split('.')[0])===0||Number(value.split('.')[0])>=224)))throw new Error('API fallback addresses must be 1–8 distinct unicast IPv4 addresses');
   if(!host(config.domesticRelayHost)||!Number.isInteger(config.domesticRelayPort)||config.domesticRelayPort<1||config.domesticRelayPort>65535)throw new Error('Native relay endpoint is invalid or unsupported');
   if(!cidrRange(network.subnet)||!cidrRange(network.clientSubnet)||!Array.isArray(network.lanCidrs)||network.lanCidrs.some(value=>!cidrRange(value)))throw new Error('Native route scope is required');
   if(ipv4Number(network.internalAddress)===null||ipv4Number(network.domesticAddress)===null
@@ -41,7 +44,7 @@ export function importClientProfile(input,caPem=input?.trust?.caPem,{now=Date.no
   if(!/^[a-f0-9]{64}$/.test(pin)||pin!==fingerprint(ca.fingerprint256))throw new Error('The CA does not match the profile fingerprint');
   const profile=freeze({schemaVersion:1,kind:input.kind,deploymentId:input.deploymentId,
     config:{productId:'mx-h2i',bootstrapApiBaseUrl:origin.origin,internalApiBaseUrl:origin.origin,sdkGatewayBaseUrl:origin.origin,
-      domesticRelayHost:config.domesticRelayHost,domesticRelayPort:config.domesticRelayPort,splitDnsDomains:dns.matchDomains[0],routePathPreference:'relay'},
+      domesticRelayHost:config.domesticRelayHost,domesticRelayPort:config.domesticRelayPort,splitDnsDomains:dns.matchDomains[0],routePathPreference:'relay',...(apiAddresses?{apiAddresses:[...apiAddresses]}:{})},
     identity:{issuer:input.identity.issuer},network:{subnet:network.subnet,clientSubnet:network.clientSubnet,internalAddress:network.internalAddress,
       domesticAddress:network.domesticAddress,lanCidrs:[...network.lanCidrs]},dns:{server:dns.server,port:53,matchDomains:[...dns.matchDomains]},trust:{caFingerprint:pin}});
   return Object.freeze({profile,caPem:ca.toString(),profileId:createHash('sha256').update(JSON.stringify(profile)).digest('hex')});

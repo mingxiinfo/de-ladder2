@@ -3,7 +3,23 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
-  "scripts": { "test": "node --test test/*.test.mjs" },
-  "exports": { ".": "./src/client.mjs", "./profile": "./src/profile.mjs", "./transport": "./src/transport.mjs", "./electron": "./src/electron.mjs", "./engine": "./src/engine.mjs", "./windows-host": "./src/windows-host.mjs" }
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "build": "node scripts/build-engines.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.7",
+    "typescript": "5.7.3"
+  },
+  "exports": {
+    ".": "./src/client.mjs",
+    "./profile": "./src/profile.mjs",
+    "./transport": "./src/transport.mjs",
+    "./electron": "./src/electron.mjs",
+    "./engine": "./src/engine.mjs",
+    "./windows-host": "./src/windows-host.mjs"
+  }
 }
