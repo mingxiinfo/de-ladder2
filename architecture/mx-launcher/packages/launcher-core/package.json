@@ -1,0 +1,30 @@
+{
+  "name": "@qpjoy/mx-launcher-core",
+  "version": "2.3.19",
+  "description": "Shared MX Launcher core for product network enroll, snapshots, routes, DNS, license, and rate-limit policy contracts.",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "package.json"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepack": "pnpm build"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}

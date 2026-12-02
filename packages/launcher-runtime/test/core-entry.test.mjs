@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { assertReviewedSource, installNativePolicy, reviewedSourceHashes, skippedSeedMethods } from '../src/native-policy.mjs';
+import { assertReviewedSource, installNativePolicy, reviewedSourceHashes, canonicalReviewedSourceHashes, skippedSeedMethods } from '../src/native-policy.mjs';
+import { sourceAuditAlgorithm, sourceTextHash } from '../src/source-audit.mjs';
 import { verifyNativeCore } from '../src/core-entry.mjs';
 
 async function fixture(t, users = []) {
@@ -114,6 +115,24 @@ test('reviewed source fingerprint rejects changed startup code even with the sam
   assert.throws(() => assertReviewedSource(manifest), /source changed/);
 });
 
+test('canonical hook fingerprints match maintained sources and reject changed code or ambiguous evidence', async () => {
+  const inputs = [];
+  for (const [path, expected] of Object.entries(canonicalReviewedSourceHashes)) {
+    const bytes = await readFile(new URL(`../../../architecture/mx-launcher/server/src/${path}`, import.meta.url));
+    assert.equal(sourceTextHash(bytes), expected, path);
+    inputs.push({ path: `architecture/mx-launcher/server/src/${path}`, sha256: sourceTextHash(bytes) });
+  }
+  const source = { layout: 'architecture/mx-launcher', auditAlgorithm: sourceAuditAlgorithm, revision: 'a'.repeat(40), inputs };
+  const manifest = { schemaVersion: 1, kind: 'launcher-core-runtime', source };
+  assertReviewedSource(manifest);
+  assert.throws(() => assertReviewedSource({ ...manifest, source: { ...source, auditAlgorithm: 'ignore-whitespace' } }), /unsupported/);
+  source.inputs.push(source.inputs[0]);
+  assert.throws(() => assertReviewedSource(manifest), /source changed/);
+  source.inputs.pop();
+  source.inputs[0].sha256 = '0'.repeat(64);
+  assert.throws(() => assertReviewedSource(manifest), /source changed/);
+});
+
 test('compiled artifact tampering is detected before import', async t => {
   const { directory } = await fixture(t);
   const files = [];
@@ -125,6 +144,8 @@ test('compiled artifact tampering is detected before import', async t => {
   }
   await writeFile(join(directory, 'core-manifest.json'), JSON.stringify({ schemaVersion: 1, kind: 'launcher-core-runtime', source: manifestSource(), files }));
   assert.equal(await verifyNativeCore(directory), directory);
+  await writeFile(join(directory, 'dist/src/index.js'), 'export {};\r\n');
+  await assert.rejects(verifyNativeCore(directory), /artifact changed/, 'source EOL normalization must never relax installed artifact checks');
   await writeFile(join(directory, 'dist/src/index.js'), 'throw new Error("must not execute");');
   await assert.rejects(verifyNativeCore(directory), /artifact changed/);
 });

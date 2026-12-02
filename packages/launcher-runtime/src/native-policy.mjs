@@ -1,5 +1,6 @@
 import { lstat, readFile, realpath, unlink } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
+import { sourceAuditAlgorithm } from './source-audit.mjs';
 
 export const nativePolicyVersion = 1;
 // Hooks are reviewed against these exact source inputs, including the startup path.
@@ -19,6 +20,28 @@ export const reviewedSourceHashes = Object.freeze({
   'store/domain.ts': '4884bc1945865237feae60b10121cc76aaa10654a82fec4616e7cd38dd3df273',
   'store/postgres.ts': 'b23d0c6533b1c8d14b9af3ecd9d3d92e5e737b26ae902e685703b8d110bf7438'
 });
+// Canonical prod 80c3a6b source plus the original hooks; UTF-8 LF audit only.
+export const canonicalReviewedSourceHashes = Object.freeze({
+  "app.module.ts": "842e9bd4be98eaed54eb545095e032f5ab1ad520995689bef15806231a417f1b",
+  "config.ts": "53067cbb071d01b92ec51e6e87b6c796fda5dbef57ca44577e313fc589e27a88",
+  "env.ts": "06bd34bbdde43b908241eb608903fb9a1b74e5b6f5c295aa10061a1cb13792d9",
+  "index.ts": "73a19e764aa350a7986fa7c0568e181054bcad9f53ab717e3171b8b6a657a013",
+  "modules/launcher-network/launcher-network.controller.ts": "c16a1692c6861f476803bc52fb47e18d23ae46378adba3f711f5bf53575f6ebc",
+  "modules/sdk-gateway/sdk-gateway.controller.ts": "8d9ef6720a854c85083f5b12e2a2d9b6f2823929b8afd8a69dacd44bb51e0e02",
+  "modules/mincave/mincave.service.ts": "a16d48a2337789ae7e06f4ccee86c71e45572d33b39fd694caabe0fef3134380",
+  "lib/mincave-workspace.ts": "887da89b932f0b88a9b831fb3429ad8d290cb67b0e8071b89386388c8173006f",
+  "lib/mincave-devices.ts": "d27a591ad3dd969bdcd55abafa020a5bc92540859d47d81a5b4fcbd14245f36c",
+  "lib/web-session-security.ts": "63e98747f1b03db1194411a1f06efccedb48472d37a7d7b6059bf25aaee9c7a7",
+  "shared.module.ts": "39e3694a5ac0a4c0ca2a82a3264b13e6ec5595e24a5d5142a78d279df87ccafc",
+  "store/domain.ts": "966d2a4f1ebcbc85cdeae3865ab2797b0dbfc385eadd0ef8db5624273524ad1b",
+  "store/postgres.ts": "29531a671fe6b08c6bd18c237aa10d7037096933888739666555cbfc1d3a8c0a",
+  "types.ts": "025a5a5a3c3f0cacb17d19810edb23b7b12f398bfc44e412a42aff1b8238db0b",
+  "store/memory.ts": "418cb254bcdee483d05caf8d4b521eb5e9d31f1b20448b3b256aa5e0d6df8e52",
+  "modules/admin/admin.controller.ts": "643d0020c2b225d31e3fc828e821aff27a7a0332be5488565e0c47722c87a0e3",
+  "modules/config-center/config-center.controller.ts": "9d467c180a020d87b3f47daaa0384cc781c60bddfe6de37dd82bcae136b11a4c",
+  "lib/trust-proxy.ts": "e2c26ebccd79deff3608d6d13916b66150fd9e426ad7d9cf884c2adc039767a7",
+  "lib/host-runner-node-selector.ts": "5e90bfbe0c180514caaa0a318bd5567fa6353238eb1d87664559614a847da7bf"
+});
 export const skippedSeedMethods = Object.freeze([
   'registerBuiltinProductNetworks', 'registerBuiltinDns', 'registerBuiltinGatewayRuntimeConfig',
   'registerBuiltinDomesticRuntimeConfigs', 'registerBuiltinSecretRegistry',
@@ -30,10 +53,17 @@ const samePath = (a, b) => process.platform === 'win32' ? a.toLowerCase() === b.
 
 export function assertReviewedSource(manifest) {
   if (manifest?.schemaVersion !== 1 || manifest.kind !== 'launcher-core-runtime'
-    || manifest.source?.revision !== '300dc06cedf6087911bc6e80ba2f452866764c51'
     || !Array.isArray(manifest.source?.inputs)) throw new Error('Native Core source baseline is unsupported');
-  for (const [path, sha256] of Object.entries(reviewedSourceHashes)) {
-    const matches = manifest.source.inputs.filter(input => input.path === `electron-dock/mx-launcher/server/src/${path}`);
+  const source = manifest.source;
+  const canonical = source.layout === 'architecture/mx-launcher';
+  if (canonical ? source.auditAlgorithm !== sourceAuditAlgorithm || !/^[a-f0-9]{40,64}$/.test(source.revision ?? '')
+    : source.layout !== undefined || source.auditAlgorithm !== undefined || source.revision !== '300dc06cedf6087911bc6e80ba2f452866764c51') {
+    throw new Error('Native Core source baseline is unsupported');
+  }
+  const hashes = canonical ? canonicalReviewedSourceHashes : reviewedSourceHashes;
+  const prefix = canonical ? 'architecture/mx-launcher/server/src/' : 'electron-dock/mx-launcher/server/src/';
+  for (const [path, sha256] of Object.entries(hashes)) {
+    const matches = source.inputs.filter(input => input.path === prefix + path);
     if (matches.length !== 1 || matches[0].sha256 !== sha256) throw new Error(`Native Core source changed: ${path}`);
   }
 }

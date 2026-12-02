@@ -4,11 +4,14 @@ import { copyFile, lstat, mkdir, readFile, readdir, realpath, writeFile } from '
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { sourceAuditAlgorithm, sourceTextHash } from '../../launcher-runtime/src/source-audit.mjs';
 
 const run = promisify(execFile);
 const repository = fileURLToPath(new URL('../../../', import.meta.url));
-const launcher = 'electron-dock/mx-launcher';
+export const canonicalLauncherPath = 'architecture/mx-launcher';
+const launcher = canonicalLauncherPath;
 const server = `${launcher}/server`;
+const adminDependencies = `${launcher}/admin-dependencies`;
 const desktopAssets = ['index.html', 'renderer.js', 'admin-session.js', 'theme.js', 'registration.js',
   'service-operations.js', 'service-operations-catalog.js', 'identity-applications.js',
   'styles.css', 'neon-void.css', 'identity-applications.css'];
@@ -16,7 +19,7 @@ export const adminAssetMap = [
   ...desktopAssets.map(name => ({ source: `${launcher}/desktop/${name}`, target: name })),
   ...['styles.css', 'tokens.css', 'select.css', 'select.js'].map(name => ({ source: `${launcher}/ui-design/src/${name}`, target: `ui-design/${name}` })),
   ...['build/three.module.js', 'build/three.core.js', 'LICENSE', 'package.json'].map(name => ({
-    source: `${launcher}/desktop/node_modules/three/${name}`, target: `node_modules/three/${name}`
+    source: `node_modules/three/${name}`, target: `node_modules/three/${name}`, dependency: true
   }))
 ];
 const slash = value => value.replaceAll('\\', '/');
@@ -31,19 +34,18 @@ function allowed(path) {
     part && part !== '.' && part !== '..' && !/^\.env(?:\.|$)|^(?:\.git|\.ssh|\.aws|keys|secrets|credentials)$|\.(?:pem|key|pfx|p12)$/i.test(part));
 }
 
-async function sourceFile(root, path, dependency = false) {
+async function sourceFile(root, path) {
   if (!allowed(path)) throw new Error(`Disallowed build input: ${path}`);
   const expected = resolve(root, ...path.split('/'));
   const actual = await realpath(expected);
-  // Only the four explicitly listed Three.js files may follow pnpm package links.
-  if (!within(root, actual) || (!dependency && !same(actual, expected))) throw new Error(`Redirected build input: ${path}`);
+  if (!within(root, actual) || !same(actual, expected)) throw new Error(`Redirected build input: ${path}`);
   if (!(await lstat(actual)).isFile()) throw new Error(`Build input is not a file: ${path}`);
   return actual;
 }
 
 /** Enumerate only production TypeScript, fixed metadata, and an explicit browser asset allowlist. */
-export async function collectBuildInputs(sourceRoot, { admin = true } = {}) {
-  if (typeof sourceRoot !== 'string' || !sourceRoot.trim()) throw new TypeError('An explicit v1 sourceRoot is required');
+export async function collectBuildInputs(sourceRoot = repository, { admin = true } = {}) {
+  if (typeof sourceRoot !== 'string' || !sourceRoot.trim()) throw new TypeError('A canonical repository sourceRoot is required');
   const root = await realpath(resolve(sourceRoot));
   const paths = [`${server}/package.json`, `${server}/pnpm-lock.yaml`, `${server}/tsconfig.json`];
   async function visit(path) {
@@ -58,11 +60,12 @@ export async function collectBuildInputs(sourceRoot, { admin = true } = {}) {
     }
   }
   await visit(`${server}/src`);
-  if (admin) paths.push(...adminAssetMap.map(asset => asset.source));
+  if (admin) paths.push(...adminAssetMap.filter(asset => !asset.dependency).map(asset => asset.source),
+    `${adminDependencies}/package.json`, `${adminDependencies}/pnpm-lock.yaml`);
   const inputs = [];
   for (const path of paths.sort()) {
-    const actual = await sourceFile(root, path, path.startsWith(`${launcher}/desktop/node_modules/three/`));
-    inputs.push({ path, sha256: hash(await readFile(actual)) });
+    const actual = await sourceFile(root, path);
+    inputs.push({ path, sha256: sourceTextHash(await readFile(actual)) });
   }
   return { root, inputs };
 }
@@ -100,7 +103,7 @@ async function pnpmProgram(explicit) {
 async function revision(root) {
   const { stdout } = await run('git', ['-c', `safe.directory=${slash(root)}`, '-C', root, 'rev-parse', '--show-toplevel', 'HEAD'], { windowsHide: true });
   const lines = stdout.trim().split(/\r?\n/);
-  if (lines.length !== 2 || !same(await realpath(lines[0]), root) || !/^[a-f0-9]{40,64}$/.test(lines[1])) throw new Error('sourceRoot must be the v1 Git root');
+  if (lines.length !== 2 || !same(await realpath(lines[0]), root) || !/^[a-f0-9]{40,64}$/.test(lines[1])) throw new Error('sourceRoot must be the canonical repository Git root');
   return lines[1];
 }
 
@@ -131,7 +134,7 @@ export async function buildCore({ sourceRoot, output, pnpm, offline = false } = 
   const id = `${new Date().toISOString().replaceAll(/[-:.TZ]/g, '')}-${randomUUID().slice(0, 8)}`;
   const work = await outputDirectory(join(repository, '.state', 'core-builds', id));
   const destination = await outputDirectory(output || join(repository, 'dist', `launcher-core-${process.platform}-${process.arch}-${id}`));
-  if (within(inspected.root, work) || within(inspected.root, destination)) throw new Error('Build output must be outside v1 sourceRoot');
+  if (within(join(inspected.root, launcher), work) || within(join(inspected.root, launcher), destination)) throw new Error('Build output must be outside canonical sources');
   const build = join(work, 'compiler');
   const temp = join(work, 'temp');
   await mkdir(build); await mkdir(temp);
@@ -173,18 +176,23 @@ export async function buildCore({ sourceRoot, output, pnpm, offline = false } = 
     include: [], exclude: []
   };
   await writeFile(join(build, 'tsconfig.json'), JSON.stringify(tsconfig, null, 2) + '\n');
-  process.stdout.write('Compiling v1 production TypeScript in place (read-only source)...\n');
+  process.stdout.write('Compiling canonical production TypeScript (read-only source)...\n');
   await invoke([join(build, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(build, 'tsconfig.json')], build);
   process.stdout.write('Installing locked, hoisted production dependencies...\n');
   await invoke([...installArgs, '--prod'], destination);
+  const adminBuild = join(work, 'admin-assets');
+  await mkdir(adminBuild);
+  for (const file of ['package.json', 'pnpm-lock.yaml']) await copyFile(await sourceFile(inspected.root, `${adminDependencies}/${file}`), join(adminBuild, file));
+  await invoke([...installArgs, '--prod'], adminBuild);
+  await assertSelfContained(adminBuild);
   for (const asset of adminAssetMap) {
     const target = join(destination, 'artifacts', 'admin', asset.target);
     await mkdir(dirname(target), { recursive: true });
-    await copyFile(await sourceFile(inspected.root, asset.source, asset.source.includes('/node_modules/three/')), target);
+    await copyFile(await sourceFile(asset.dependency ? adminBuild : inspected.root, asset.source), target);
   }
   const finalInputs = await collectBuildInputs(inspected.root);
   if (JSON.stringify(finalInputs.inputs) !== JSON.stringify(inspected.inputs) || await revision(inspected.root) !== sourceRevision) {
-    throw new Error('v1 inputs changed during the build; artifact is incomplete and must not be used');
+    throw new Error('Canonical inputs changed during the build; artifact is incomplete and must not be used');
   }
   const artifactFiles = [];
   await assertSelfContained(destination);
@@ -203,7 +211,8 @@ export async function buildCore({ sourceRoot, output, pnpm, offline = false } = 
   const metadata = JSON.parse(await readFile(join(destination, 'package.json'), 'utf8'));
   for (const name of Object.keys(metadata.dependencies)) dependencies[name] = JSON.parse(await readFile(join(destination, 'node_modules', name, 'package.json'), 'utf8')).version;
   const manifest = { schemaVersion: 1, kind: 'launcher-core-runtime', createdAt: new Date().toISOString(),
-    source: { revision: sourceRevision, worktreeStatus: 'not-inspected', inputs: inspected.inputs },
+    source: { layout: canonicalLauncherPath, auditAlgorithm: sourceAuditAlgorithm,
+      revision: sourceRevision, worktreeStatus: 'not-inspected', inputs: inspected.inputs },
     build: { node: process.versions.node, pnpm: pnpmVersion.trim(), platform: process.platform, arch: process.arch,
       builderSha256: hash(await readFile(fileURLToPath(import.meta.url))), dependencyMode: 'frozen-lockfile-hoisted-copy-ignore-scripts' },
     entrypoints: { core: 'dist/src/index.js', migrate: 'dist/src/migrate.js', identityRepository: 'dist/src/identity/repository.js', identityServer: 'dist/src/identity/server.js', admin: 'artifacts/admin' },
@@ -225,7 +234,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       const arg = args[index];
       if (arg === '--offline') options.offline = true;
       else if (names[arg] && args[index + 1] && !args[index + 1].startsWith('--')) options[names[arg]] = args[++index];
-      else throw new Error('Usage: node scripts/build-core.mjs --source-root <v1 Git root> [--output <repo dist/.state directory>] [--pnpm <pnpm.mjs>] [--offline]');
+      else throw new Error('Usage: node scripts/build-core.mjs [--source-root <canonical repository root>] [--output <repo dist/.state directory>] [--pnpm <pnpm.mjs>] [--offline]');
     }
     process.stdout.write(JSON.stringify(await buildCore(options), null, 2) + '\n');
   } catch (error) { process.stderr.write(`${error.message}\n`); process.exitCode = 1; }
