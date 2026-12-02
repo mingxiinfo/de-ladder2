@@ -1,47 +1,62 @@
 # de-ladder2
 
-de-llaaddddeerr 的第二层：集群架构、自身业务、整套架构的知识库。背景、现状和目标在 `docs/01`，不需要用户重新描述。
+de-llaaddddeerr 的第二层：Launcher v2、可选部署形态、多机运行平台与知识库。最新内置网关、服务映射、账号恢复与 Mac 开发入口在 `docs/45`；公网入口排障在 `docs/44`，Windows 服务探针耗时、进度与授权程序在 `docs/43`，管理员本机预检与安装重试在 `docs/42`，安装日志、诊断导出及公网故障在 `docs/41`，QP Tunnel 改名、Windows 提权和密码保存在 `docs/40`，向导恢复与幂等性在 `docs/39`，产品入口在 `docs/38`，开发与 DNS 端口在 `docs/37`，安装协议在 `docs/36`，原生服务边界在 `docs/35`，执行计划在 `docs/33`，不需要用户重新描述。
+
+## 当前第一优先级（2026-12-02）
+
+- 先做 Launcher 与 MX-H2I / MinCave，mx-rig、DataPort、Hub、mx-pay 等迁移暂缓。旧文档“Launcher 最后”“先建 K8s”的近期顺序已被 `docs/30` 取代。
+- 阶段顺序以 `docs/33` 为准：P0 契约与复用准备 → P1 完整跳板 → P2 堡垒机 → P3 多机负载与容灾 → P4 可选 Kubernetes。P0/P1 已拆成 24 项任务，已有部分实现产物，均未整体完成。`packages/launcher-bootstrap/` 已有 Neon Void 控制台、持久任务、本机服务操作与站点部署入口；`packages/launcher-runtime/` 已通过 Windows 真 PG/Core/Identity、HTTPS H2I 注册/快照、MinCave 本地会话与撤权测试。当前 Windows + Domestic 已有站点隧道与公网 HTTPS 实测（`docs/44`），不能据此宣称外部 H2I 或三平台验收完成。
+- 用户最新确认：公网 Linux Domestic 信息在包启动后的控制台输入，无需先提交或预登记 inventory；当前 Windows 优先。SharedAccess UDP 53 保留，新配置改用 Internal DNS 15353，本机共存已测，Domestic DNS 转换与外部 H2I 仍待验收。产品采用 QP Tunnel Internal / QP Tunnel Connect，Windows 安装时申请 UAC、默认加密保存 SSH 密码，详见 `docs/40`。
+- Windows 重试安装的本机预检必须复用已有管理员会话，否则普通进程会被已保护的 ProgramData 目录阻断。固定 `inspectLocal` RPC 只传已保存配置的版本和摘要，预检任务留在父进程；断线或未保存草稿拒绝检查，不隐式提权、不放宽 ACL。当前实机复现与验证边界见 `docs/42`，不能把只读验证写成远端重装完成。
+- Windows 服务目录检查与 QP Tunnel helper 已完成实际只读验证和全检查，见 `docs/43`。用户已安装并放行云端 TCP 443/UDP 51828，本轮现场修复 Nginx 的 IP 回源证书名称问题，公网管理页、身份发现及真实隧道回环已通过，见 `docs/44`；外部 H2I 登录与业务访问仍待验收。SSH 同步和本机 DNS 不能独立证明隧道健康；新版概览使用真实回源检查并展示只读端口对照。限定的 Nginx 修复维护操作保留旧 release，仅重载 Nginx，已验证重复执行；它不是通用应用发布 API。用户确认应用可选择仅 H2I 访问或经 Domestic 公网直接访问；内置网关、可编辑服务端口及启停已实现，共用 Internal 配置并同步 Domestic，现场结果与独立 Mac 开发入口见 docs/45。支持本机 loopback HTTP/TCP/UDP 服务，不开放任意路由或命令。
+- 用户已确认：首期沿用 H2I 访问内网和 Web 应用；固定 1 台公网 Linux Domestic + 1 台无公网 Internal，Internal 分别覆盖 Linux/Windows/macOS，后两者是完整原生服务端。单节点断线重连、重启/升级/备份恢复属于 P1；SSH/RDP 堡垒管理在跳板之后、多机之前。P1 不以前置双 API、2D2I 或数据库自动切主扩大范围。
+- Linux 原生与 Docker、Windows/macOS 原生均为目标，Kubernetes 是后续可选交付形态，不是必需依赖。HTTP、网络通道、数据库和执行任务的容灾分别验证。
+- v1 参照路径：`E:/world/workspace/qpjoy/claude-de-llaaddddeerr/electron-dock/mx-launcher`。来源清单在 `inventory/launcher-reuse.json`；当前 v2 引导代码不代表已迁入完整 v1 业务模块。v1 仍只读参照，不因本仓库编码而修改或部署 v1。
+- 安装设计见 `docs/31`：Internal 本机先运行 Windows/macOS 图形安装器或 Linux 问答 CLI，由 Internal 经 SSH 向 Domestic Linux 推送安装，再主动建隧道供外部访问。Internal 不要求公网 IP 或 SSH 入站。正式 Web 控制台与安装器共用计划/执行器，复用 `electron-plugin/packages/tunnel-cli`；运行方式（原生/Docker/K8s）与单机/多机拓扑分开选择。
+- 成品交付见 `docs/32`：首次安装允许 Domestic 公网 IP，不强制公网域名；SSH、隧道、HTTPS 入口、issuer、内网 DNS 独立配置。后续修改走计划/应用/验证；Electron 管理界面与系统托管后台分离；迁移 K8s 内应用运行单元和数据，保留 H2I split DNS/NRPT 能力。
 
 ## 开始任何工作之前
 
-- 接着上次做：先读 `docs/29`（现在到哪了、下一步做什么）。
-- 读 `docs/README.md` 找到相关的那篇文档。架构决策都在 `docs/01`–`28`。两处说法不一致时以编号大的为准，旧文档的状态行标明了哪部分被取代。
-- 机器和项目的事实只在 `inventory/hosts.yaml` 和 `inventory/projects.yaml`。标着"待确认"的字段不是事实。
-- 还没决定和还没验证的事在 `docs/15`。碰到它们先问，不要自己假设。
+- 接着上次做：先读 `docs/45`（内置网关、共享服务配置、显式升级与独立 Mac 验收），再读 `docs/44`（公网与隧道排障、端口和应用网关边界）、`docs/43`（Windows 服务探针、进度与授权程序）、`docs/42`（管理员本机预检与重试）、`docs/41`（日志、诊断与公网故障）、`docs/40`（QP Tunnel、UAC 与加密凭据）、`docs/39`（恢复、配置与幂等性）、`docs/38`（桌面产品入口）、`docs/37`（npm 与 DNS），再读 `docs/36`、`docs/35`（安装协议与原生服务边界）及 `docs/33`（任务依赖与验收）；按需读 30/31/32 的架构和设计。`docs/29` 是旧进度快照。30/31 的旧 P2/P3 顺序和 P1 双 API 前置验证已被 33 取代；33 原先 Linux-first 的近期顺序由 34 更新。
+- 读 `docs/README.md` 找到相关文档。两处说法不一致时以编号大的为准；建议、待确认和已实现必须区分。
+- 历史机器/项目登记在 `inventory/hosts.yaml` 和 `inventory/projects.yaml`，标着"待确认"的字段不是事实。新 Launcher 部署配置和检查记录由本机引导状态保存，不要求写入 inventory；不要把真实主机资料或凭据提交到源码清单。
+- 当前开工输入和验收环境缺口在 `docs/33`；旧集群方案的待确认事项在 `docs/15`。不把未确认信息当事实，只在它影响当前工作时询问。
 
 ## 硬约束
 
-- **任何改动不得影响 MX-H2I 现有用户登录和现有联网。** s1（`mx-internal-server`）上的 Launcher 栈迁移排最后。不改 s1 上任何监听端口、地址、iptables 规则，除非用户明确要求。
+- **任何改动不得影响 MX-H2I 现有用户登录和现有联网。** Launcher v2 优先研发与隔离验证，现役 s1 的切换需单独兼容和回退计划；不因新优先级直接修改 s1 的端口、地址或防火墙。
 - mx-pay 保持独立：专用数据库、独立发布。
 - 不删旧数据。迁移只复制；任何脚本都不提供自动删除旧数据的命令。
 - 本工程不拷贝 L1 的业务源码，只在 `inventory/projects.yaml` 登记并引用路径（`docs/02`）。唯一的例外是界面库 `console/ui-design/`，用户要求拷来随本工程演变（`console/README.md`）。不要修改 L1 仓库、部署仓、外部项目，除非用户明确要求。
 
 ## 术语
 
-L1 = 现有的单机部署（s1，kubeadm）。L2 = 本工程要建的新集群（从 s2 `192.168.1.4` 开始，kubeadm v1.36，与 s1 一致）。Internal = 内网机房。Domestic = 国内公网 VPS。机器角色 control / node / site / edge 见 `docs/17`。完整术语表在 `docs/01`。
+L1 = 现有的单机部署与 v1 参考实现。L2 = 本工程的新平台，支持单机与多机、原生与容器，K8s 为可选适配。Internal = 内网服务端/站点，支持 Linux、Windows、macOS，可无公网 IP。Domestic = 固定 Linux 的公网入口与中继。旧 K8s 方案与机器角色见 `docs/16`、`docs/17`；新运行角色与部署矩阵见 `docs/30`、`docs/31`。
 
 ## 命名
 
+用户在 2026-12-02 最新要求产品改为 QP Tunnel（`docs/40`），取代 `docs/38` 的 QPJoy 展示名称：服务端 QP Tunnel Internal、客户端 QP Tunnel Connect。以下旧模块名用于源码和历史定位；协议 appId、SDK grant、已有状态目录和资源归属标记不随品牌修改。Windows 默认以 DPAPI CurrentUser 保存 SSH 密码，用户可取消或清除；首次管理员密码仍不进入向导状态。
+
 沿用 L1 的名字，不另起别名：Launcher、Hub、DataPort、mx-common、mx-base 里各服务名；站点 Internal / Domestic / Oversea；宿主机入口 `host-nginx`；L1 的 Caddy 是 `mx-internal-gateway`。只有 L2 新增的东西有新名字（Gateway `public` / `internal`、`pg-common`、`pg-pay`、角色 control / node / site / edge）。站点是机器在哪，角色是它做什么，两回事。"网关"单独出现有歧义，写的时候带上名字（`docs/21`、`docs/23`）。
 
-Launcher 管人和网络（身份、MX-H2I、产品网络、订阅、Oversea 节点）；L2 管机器和集群。前者的东西 L2 不重做。对 L1 的概念或以前的设定不确定时问用户，不要猜：这套方案是一步步调出来的，文档不一定全。
+历史方案把 Launcher 的人和网络、L2 的机器和集群分开；新主线在 v2 中复用并演进 Launcher 能力，保留身份、权限、应用、网络与部署执行的模块边界，不重复造已有用户系统。对 L1 概念不确定时先核查源码和最新文档，仍不明确再问用户。
 
 ## 命令
 
-所有操作走 `./scripts/manage.sh`（`help` 看全部）。改完任何东西跑 `./scripts/manage.sh check`。
+仓库管理走 `./scripts/manage.sh`（`help` 看全部）；Launcher 引导可用 `./scripts/manage.sh launcher` 或直接运行 `node packages/launcher-bootstrap/src/cli.mjs`。Windows 便携包使用 `Start.cmd`，不要求 Bash。改完运行适合变更的 `npm --prefix packages/launcher-bootstrap test` 和仓库离线 `./scripts/manage.sh check`。
 
 ## 写文档的规则
 
 - `docs/NN.xxx.md` 编号递增。新决策新增一篇并登记到 `docs/README.md`；不改写旧文档的结论，旧的过时了就在它的状态行写"已被 NN 取代"。
 - 每篇第一段是 `日期：…。状态：…`。状态要说清是设计、计划，还是在哪台机器上实测过。
-- 区分"源码或文档里写着"和"在服务器上看到"。本工程目前的所有内容都属于前者。
+- 区分源码、自动化检查、本机实测和远端实测。当前已有 Windows 原生服务、本地 H2I/MinCave API、Domestic 站点与公网 HTTPS 实测；完整外部 H2I 登录和业务访问、三平台安装仍待验收，不要把开发预览写成全部完成。
 - 抄来的数字写明出处；自己估的写"估算"。
 - 每篇至少一张 Mermaid 图（`docs/13`）。
 - 用中文写，术语和 `inventory/` 里的名字保持一致，不另起别名。
 
 ## 改清单的规则
 
-- 版本号只写在 `infra/k8s/versions.env`。
+- K8s 组件版本写在 `infra/k8s/versions.env`；软件包版本使用各自 package.json，v1 来源快照记录在 `inventory/launcher-reuse.json`，不把来源基线写成现场部署版本。
 - `check` 只证明能渲染。没在集群上跑过的，在 `infra/k8s/README.md` 的"还没做的"里写明。
 - 会修改集群的命令必须带 `--context`，不使用默认 context（s1 和 s2 是两个集群）。
 - 集群里的任何东西不用 hostPort 或 hostNetwork 占宿主机的 80 / 443。入口只有两个 Gateway 的 NodePort：`public` 30080、`internal` 30081（`docs/18`）。

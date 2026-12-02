@@ -1,0 +1,17 @@
+{
+  "name": "@qpjoy/launcher-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@peculiar/x509": "3.1.0",
+    "reflect-metadata": "0.2.2",
+    "ssh2": "1.17.0"
+  }
+}

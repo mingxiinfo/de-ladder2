@@ -1,0 +1,11 @@
+import {spawn} from 'node:child_process';import {join,isAbsolute} from 'node:path';import {readFile} from 'node:fs/promises';
+const [root,output]=process.argv.slice(2);
+if(!root||!output||!isAbsolute(root)||!isAbsolute(output))throw new Error('Pass absolute artifact root and screenshot output directory');
+const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;delete env.NODE_OPTIONS;
+const manifest=JSON.parse(await readFile(join(root,'client-build-manifest.json'),'utf8'));
+const executable=manifest.executable??'electron.exe';
+if(!['QP Tunnel Connect.exe','QPJoy Connect.exe','electron.exe'].includes(executable))throw new Error('Unexpected client executable');
+const child=spawn(join(root,executable),[`--native-ui-smoke-output=${output}`],{env,windowsHide:true,stdio:'inherit'});
+const deadline=setTimeout(()=>{child.kill();process.exitCode=1;},30000);
+child.once('error',error=>{clearTimeout(deadline);console.error(error.message);process.exitCode=1;});
+child.once('exit',code=>{clearTimeout(deadline);process.exitCode=code??1;});

@@ -29,6 +29,7 @@ ${B}只读${O}
   docs                      文档列表和状态行
   check                     离线检查：脚本语法、清单渲染、文档编号和链接
   doctor                    本机工具；在服务器上还检查磁盘、NAS 挂载、端口
+  launcher <子命令> [参数]  Launcher 本机控制台、配置/计划和只读预检（launcher help）
   k8s render <目录>         打印渲染后的清单，例如 k8s render platform/gateway
   k8s status --context <名字>   节点、网关、数据库集群的状态
   l1 <list|plan|status|doctor> [参数]   转调 L1 的统一入口（只放行只读命令）
@@ -115,6 +116,16 @@ cmd_check() {
     if bash -n "$f" 2>/dev/null; then ok "$f"; else bad "$f"; fi
   done < <(find scripts infra templates -name '*.sh' -type f | sort)
 
+  echo "${B}Launcher 引导工具${O}"
+  if command -v node >/dev/null; then
+    if node --check packages/launcher-bootstrap/ui/app.js \
+       && node --test --test-reporter=dot packages/launcher-bootstrap/test/*.test.mjs packages/launcher-runtime/test/*.test.mjs packages/h2i-client-adapter/test/*.test.mjs packages/launcher-desktop/test/*.test.mjs; then
+      ok "配置、计划、预检、控制台、原生运行时、客户端及恢复测试"
+    else bad "Launcher 引导工具测试"; fi
+  else
+    warn "未找到 Node.js 22+，跳过 Launcher 测试"
+  fi
+
   echo "${B}清单渲染${O}"
   if command -v kubectl >/dev/null; then
     while read -r f; do
@@ -154,7 +165,7 @@ cmd_check() {
 
   echo
   if (( FAILED )); then die "检查没有通过。"; fi
-  echo "${G}通过。${O}${D}这只证明能渲染，不证明在集群上能跑（infra/k8s/README.md 的“还没做的”）。${O}"
+  echo "${G}通过。${O}${D}仅代表上述检查通过；不证明服务已安装、H2I 已连通或清单在集群上能跑。${O}"
 }
 
 # ---------- doctor ----------
@@ -559,6 +570,7 @@ main() {
     docs) cmd_docs ;;
     check) cmd_check ;;
     doctor) cmd_doctor ;;
+    launcher) command -v node >/dev/null || die "需要 Node.js 22+"; node "$ROOT/packages/launcher-bootstrap/src/cli.mjs" "$@" ;;
     k8s) cmd_k8s "$@" ;;
     l1) cmd_l1 "$@" ;;
     run) cmd_run "$@" ;;

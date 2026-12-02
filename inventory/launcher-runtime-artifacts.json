@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "artifacts": [
+    {
+      "id": "openvpn-windows-x64",
+      "version": "2.6.23-I002",
+      "platform": "win32",
+      "arch": "x64",
+      "url": "https://build.openvpn.net/downloads/releases/OpenVPN-2.6.23-I002-amd64.msi",
+      "sha256": "31809e97debe44c12be06ed892c2a43e55b67b31cb852827b7ec8f2d6c0b8dc6",
+      "size": 5959680,
+      "checksumSource": "Official MSI SHA-256 recorded locally after Authenticode verification on 2026-12-02; pinned in windows-openvpn.mjs",
+      "authenticodeSigner": "OpenVPN Inc.",
+      "fileVersion": "2.6.23.0",
+      "vendorPage": "https://openvpn.net/community-downloads/",
+      "licenseDistribution": "Complete unmodified official MSI, retaining its license files",
+      "licenseFiles": ["license.txt", "COPYING.html", "COPYING.md", "LICENSE-OpenSSL.txt"]
+    },
+    {
+      "id": "coredns-windows-x64",
+      "version": "1.15.0",
+      "platform": "win32",
+      "arch": "x64",
+      "url": "https://github.com/coredns/coredns/releases/download/v1.15.0/coredns_1.15.0_windows_amd64.zip",
+      "sha256": "873a0a73edba0930c05ec58f4c62cf1e6d19a4564a38e7914bd305e15912f52b",
+      "checksumSource": "https://github.com/coredns/coredns/releases/expanded_assets/v1.15.0",
+      "vendorPage": "https://coredns.io/"
+    },
+    {
+      "id": "postgresql-windows-x64",
+      "version": "16.16-2",
+      "platform": "win32",
+      "arch": "x64",
+      "url": "https://get.enterprisedb.com/postgresql/postgresql-16.16-2-windows-x64-binaries.zip",
+      "sha256": "add1de261b150e6923266abee293f05050795e73f5356158aee4221a2170c073",
+      "checksumSource": "https://get.enterprisedb.com/postgresql/postgresql-16.16-2-windows-x64-binaries.zip.sha256",
+      "vendorPage": "https://www.postgresql.org/download/windows/"
+    },
+    {
+      "id": "winsw-windows-x64",
+      "version": "2.14.2",
+      "platform": "win32",
+      "arch": "x64",
+      "url": "https://github.com/winsw/winsw/releases/download/v2.14.2/WinSW-x64.exe",
+      "sha256": "77bc980a0ad882ada588d7682ad4281fcdf4a540e6dd599e35d3a28d1f622448",
+      "checksumSource": "https://api.github.com/repos/winsw/winsw/releases/tags/v2.14.2",
+      "vendorPage": "https://github.com/winsw/winsw"
+    }
+  ]
+}

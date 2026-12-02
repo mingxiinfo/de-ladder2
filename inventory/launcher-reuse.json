@@ -1,0 +1,619 @@
+{
+  "schemaVersion": 1,
+  "sourceRepository": "claude-de-llaaddddeerr",
+  "sourceRootPolicy": "Caller supplies the repository root; no machine-specific absolute path is stored.",
+  "baseline": {
+    "revision": "300dc06cedf6087911bc6e80ba2f452866764c51",
+    "capturedAt": "2026-12-01T16:43:49.971Z",
+    "contentSource": "explicitly-listed-working-tree-files",
+    "worktreeStatus": "not-inspected",
+    "scope": "key-files-only",
+    "note": "HEAD is recorded for context. Hashes describe the observed working tree and do not establish that it is clean or identical to this commit."
+  },
+  "packages": [
+    {
+      "id": "server",
+      "path": "electron-dock/mx-launcher/server/package.json",
+      "name": "@qpjoy/mx-launcher-server",
+      "version": "0.1.0",
+      "buildEntrypoints": [
+        {
+          "script": "build",
+          "command": "tsc -p tsconfig.json",
+          "workingDirectory": "electron-dock/mx-launcher/server"
+        }
+      ]
+    },
+    {
+      "id": "desktop",
+      "path": "electron-dock/mx-launcher/desktop/package.json",
+      "name": "@qpjoy/mx-launcher",
+      "version": "0.1.0",
+      "buildEntrypoints": [
+        {
+          "script": "build",
+          "command": "pnpm run sync:design && pnpm run typecheck && pnpm run check && pnpm run test:admin-session && pnpm run test:service-operations && pnpm run test:design-assets && pnpm run test:editor-focus",
+          "workingDirectory": "electron-dock/mx-launcher/desktop"
+        },
+        {
+          "script": "package:mac:dmg",
+          "command": "pnpm run build && electron-builder --mac dmg --universal",
+          "workingDirectory": "electron-dock/mx-launcher/desktop"
+        },
+        {
+          "script": "package:mac:zip",
+          "command": "pnpm run build && electron-builder --mac zip --universal",
+          "workingDirectory": "electron-dock/mx-launcher/desktop"
+        },
+        {
+          "script": "package:win:dir",
+          "command": "pnpm run build && electron-builder --win dir --x64",
+          "workingDirectory": "electron-dock/mx-launcher/desktop"
+        },
+        {
+          "script": "package:win:zip",
+          "command": "pnpm run build && electron-builder --win zip --x64",
+          "workingDirectory": "electron-dock/mx-launcher/desktop"
+        },
+        {
+          "script": "package:win:portable",
+          "command": "pnpm run build && electron-builder --win portable --x64",
+          "workingDirectory": "electron-dock/mx-launcher/desktop"
+        }
+      ]
+    },
+    {
+      "id": "core",
+      "path": "electron-dock/mx-launcher/packages/launcher-core/package.json",
+      "name": "@qpjoy/mx-launcher-core",
+      "version": "2.3.19",
+      "buildEntrypoints": [
+        {
+          "script": "build",
+          "command": "tsc -p tsconfig.json",
+          "workingDirectory": "electron-dock/mx-launcher/packages/launcher-core"
+        },
+        {
+          "script": "prepack",
+          "command": "pnpm build",
+          "workingDirectory": "electron-dock/mx-launcher/packages/launcher-core"
+        }
+      ]
+    },
+    {
+      "id": "standalone",
+      "path": "electron-dock/mx-launcher/packages/launcher-standalone/package.json",
+      "name": "@qpjoy/mx-launcher-standalone",
+      "version": "2.3.19",
+      "buildEntrypoints": [
+        {
+          "script": "build",
+          "command": "tsc -p tsconfig.json",
+          "workingDirectory": "electron-dock/mx-launcher/packages/launcher-standalone"
+        },
+        {
+          "script": "prepack",
+          "command": "pnpm build",
+          "workingDirectory": "electron-dock/mx-launcher/packages/launcher-standalone"
+        }
+      ]
+    },
+    {
+      "id": "electron-launcher",
+      "path": "electron-dock/mx-launcher/packages/electron-launcher/package.json",
+      "name": "@qpjoy/electron-launcher",
+      "version": "2.3.19",
+      "buildEntrypoints": [
+        {
+          "script": "build",
+          "command": "tsc -p tsconfig.json",
+          "workingDirectory": "electron-dock/mx-launcher/packages/electron-launcher"
+        },
+        {
+          "script": "prepack",
+          "command": "pnpm build",
+          "workingDirectory": "electron-dock/mx-launcher/packages/electron-launcher"
+        }
+      ]
+    },
+    {
+      "id": "mincave",
+      "path": "electron-dock/mx-launcher/demos/mx-h2i/package.json",
+      "name": "@qpjoy/mx-h2i-demo",
+      "version": "2.1.20",
+      "buildEntrypoints": [
+        {
+          "script": "build",
+          "command": "pnpm run package",
+          "workingDirectory": "electron-dock/mx-launcher/demos/mx-h2i"
+        },
+        {
+          "script": "package",
+          "command": "node scripts/dev-mode.mjs ensure && node scripts/run-clean-env.mjs node scripts/ensure-workspace-build.mjs && pnpm run check && node scripts/run-clean-env.mjs electron-builder --config electron-builder.config.cjs --dir",
+          "workingDirectory": "electron-dock/mx-launcher/demos/mx-h2i"
+        },
+        {
+          "script": "make",
+          "command": "node scripts/dev-mode.mjs ensure && node scripts/run-clean-env.mjs node scripts/ensure-workspace-build.mjs && pnpm run check && node scripts/run-clean-env.mjs electron-builder --config electron-builder.config.cjs",
+          "workingDirectory": "electron-dock/mx-launcher/demos/mx-h2i"
+        },
+        {
+          "script": "make:asar",
+          "command": "node scripts/dev-mode.mjs ensure && node scripts/run-clean-env.mjs node scripts/ensure-workspace-build.mjs && pnpm run check && node scripts/build-asar-update.mjs",
+          "workingDirectory": "electron-dock/mx-launcher/demos/mx-h2i"
+        },
+        {
+          "script": "make:asar:mac",
+          "command": "bash scripts/build-asar-macos.sh",
+          "workingDirectory": "electron-dock/mx-launcher/demos/mx-h2i"
+        },
+        {
+          "script": "make:asar:win",
+          "command": "scripts\\build-asar-windows.cmd",
+          "workingDirectory": "electron-dock/mx-launcher/demos/mx-h2i"
+        },
+        {
+          "script": "make:mac:dmg",
+          "command": "node scripts/dev-mode.mjs ensure && node scripts/run-clean-env.mjs node scripts/ensure-workspace-build.mjs && pnpm run check && node scripts/run-clean-env.mjs electron-builder --config electron-builder.config.cjs --mac dmg --universal",
+          "workingDirectory": "electron-dock/mx-launcher/demos/mx-h2i"
+        },
+        {
+          "script": "make:win",
+          "command": "node scripts/dev-mode.mjs ensure && node scripts/run-clean-env.mjs node scripts/ensure-workspace-build.mjs && pnpm run check && pnpm run check:windows-network && node scripts/run-clean-env.mjs electron-builder --config electron-builder.config.cjs --win --x64",
+          "workingDirectory": "electron-dock/mx-launcher/demos/mx-h2i"
+        },
+        {
+          "script": "build:windows-service",
+          "command": "node scripts/build-windows-network-service.mjs",
+          "workingDirectory": "electron-dock/mx-launcher/demos/mx-h2i"
+        }
+      ]
+    },
+    {
+      "id": "tunnel-cli",
+      "path": "electron-plugin/packages/tunnel-cli/package.json",
+      "name": "@qpjoy/tunnel-cli",
+      "version": "2.2.4",
+      "buildEntrypoints": [
+        {
+          "script": "build",
+          "command": "tsc -p tsconfig.json",
+          "workingDirectory": "electron-plugin/packages/tunnel-cli"
+        },
+        {
+          "script": "prepack",
+          "command": "tsc -p tsconfig.json && node scripts/prepare-package.mjs",
+          "workingDirectory": "electron-plugin/packages/tunnel-cli"
+        }
+      ]
+    },
+    {
+      "id": "wireguard",
+      "path": "electron-plugin/packages/electron-core-wireguard/package.json",
+      "name": "@qpjoy/electron-core-wireguard",
+      "version": "2.3.19",
+      "buildEntrypoints": [
+        {
+          "script": "build",
+          "command": "tsc -p tsconfig.json",
+          "workingDirectory": "electron-plugin/packages/electron-core-wireguard"
+        },
+        {
+          "script": "prepack",
+          "command": "pnpm build",
+          "workingDirectory": "electron-plugin/packages/electron-core-wireguard"
+        }
+      ]
+    }
+  ],
+  "modules": [
+    {
+      "id": "R01",
+      "name": "Identity, users, roles, applications and durable sessions",
+      "classification": "reuse-core",
+      "reuse": "Reuse domain and authentication logic; adapt deployment entry points and deployment-specific login policies.",
+      "packageIds": [
+        "server"
+      ],
+      "files": [
+        {
+          "path": "electron-dock/mx-launcher/server/src/app.module.ts",
+          "sha256": "beeca9d176c3fb712f321a23fccebdcf39cf3b3e9dd6e61dabe97454d4625041"
+        },
+        {
+          "path": "electron-dock/mx-launcher/server/src/identity/provider.ts",
+          "sha256": "e95cb1d9386b223c90b2ef81944d94df1bc9160800203124803e42ebee066e5d"
+        },
+        {
+          "path": "electron-dock/mx-launcher/server/src/identity/repository.ts",
+          "sha256": "dc0b1d5bb348a1b5cbe0710a5b13cfe341280cf8d10d9bac52807d7f1370a4a4"
+        },
+        {
+          "path": "electron-dock/mx-launcher/server/src/admin-sso/repository.ts",
+          "sha256": "1fe143e7ccbde7740997b22d90a991a977b490530c18e21ac123341d36de94a1"
+        },
+        {
+          "path": "electron-dock/mx-launcher/server/package.json",
+          "sha256": "71fb32d41f39a698ac63d7fc2f0bcead02d0d7586ac561c67fdefafbd322113e"
+        }
+      ]
+    },
+    {
+      "id": "R02",
+      "name": "PostgreSQL model, migrations and network claims",
+      "classification": "reuse-core",
+      "reuse": "Reuse persisted records and atomic operations; adapt native initialization, migration coordination and backup recovery.",
+      "packageIds": [
+        "server"
+      ],
+      "files": [
+        {
+          "path": "electron-dock/mx-launcher/server/src/store/postgres.ts",
+          "sha256": "b23d0c6533b1c8d14b9af3ecd9d3d92e5e737b26ae902e685703b8d110bf7438"
+        },
+        {
+          "path": "electron-dock/mx-launcher/deploy/k8s/internal-shadow/30-migration-job.yaml",
+          "sha256": "25dbed59e7b48d3b5191653cf910eb91ed74605e9f42b6a95dba2ca40b8a8c2b"
+        },
+        {
+          "path": "electron-dock/mx-launcher/server/package.json",
+          "sha256": "71fb32d41f39a698ac63d7fc2f0bcead02d0d7586ac561c67fdefafbd322113e"
+        }
+      ]
+    },
+    {
+      "id": "R03",
+      "name": "API, Admin and Identity startup artifacts",
+      "classification": "adapt",
+      "reuse": "Keep the Node API and static website; parameterize paths, listeners, upstreams and platform command dependencies.",
+      "packageIds": [
+        "server"
+      ],
+      "files": [
+        {
+          "path": "electron-dock/mx-launcher/server/src/index.ts",
+          "sha256": "365f7b8f0b7ca838a31beb43c27e75dabec6a2cb287469186da8f34f6794500d"
+        },
+        {
+          "path": "electron-dock/mx-launcher/server/src/identity/index.ts",
+          "sha256": "5e6bf44cd884494601faee9486e2760fa7fd05bb53db8837251c05b6387a85a0"
+        },
+        {
+          "path": "electron-dock/mx-launcher/server/Dockerfile",
+          "sha256": "fd774400bfba2267877b018555e2fa0573353dd5e755ce1489ecee9c773cb67d"
+        },
+        {
+          "path": "electron-dock/mx-launcher/server/package.json",
+          "sha256": "71fb32d41f39a698ac63d7fc2f0bcead02d0d7586ac561c67fdefafbd322113e"
+        }
+      ]
+    },
+    {
+      "id": "R04",
+      "name": "SSH host registration, planning and push transport",
+      "classification": "reuse-with-adapter",
+      "reuse": "Extract non-interactive plan and execution calls; remove Windows-local POSIX command assumptions.",
+      "packageIds": [
+        "tunnel-cli"
+      ],
+      "files": [
+        {
+          "path": "electron-plugin/packages/tunnel-cli/src/edge.ts",
+          "sha256": "c36ffbb3fe9e702d9be77b291dda87e4bec8cc4e2bbf2557e9d30417be84b1b8"
+        },
+        {
+          "path": "electron-plugin/packages/tunnel-cli/package.json",
+          "sha256": "f4e26dfc984af79fb8fed0c31f4cf25481112ec5310d6d3eb0fc11665e07408e"
+        }
+      ]
+    },
+    {
+      "id": "R05",
+      "name": "Linux remote releases, ownership and Nginx",
+      "classification": "reuse-linux-components",
+      "reuse": "Preserve origin ownership, release/state and explicit rollback; add structured plan/results and template inputs.",
+      "packageIds": [
+        "tunnel-cli"
+      ],
+      "files": [
+        {
+          "path": "electron-plugin/packages/tunnel-cli/resources/edge/remote.sh",
+          "sha256": "81181305062495f708811ac82810cb8f57a634bc821a3b12c892133bc0a3630f"
+        },
+        {
+          "path": "electron-plugin/packages/tunnel-cli/resources/edge/lib/edge-nginx.sh",
+          "sha256": "fb6afdd17fea6d2f43e5608b3763e147f8f9b6258060934c80bc79a82e6c7bbe"
+        },
+        {
+          "path": "electron-plugin/packages/tunnel-cli/resources/edge/stacks/wg-nginx/deploy.sh",
+          "sha256": "0fe9ca762a3665fead0b9ce55d04995fcf140e3f8f9b3a16134a6dcce810986a"
+        },
+        {
+          "path": "electron-plugin/packages/tunnel-cli/resources/edge/stacks/wg-nginx/health.sh",
+          "sha256": "39f817e7bfd970ee00368a064198b555fe871af09f7ba490daaee6bd7b8d4c70"
+        },
+        {
+          "path": "electron-plugin/packages/tunnel-cli/package.json",
+          "sha256": "f4e26dfc984af79fb8fed0c31f4cf25481112ec5310d6d3eb0fc11665e07408e"
+        }
+      ]
+    },
+    {
+      "id": "R06",
+      "name": "Domestic H2I relay materials",
+      "classification": "adapt",
+      "reuse": "Parameterize site/network material and retain user-peer forwarding and return paths separately from site-origin tunnels.",
+      "packageIds": [
+        "server"
+      ],
+      "files": [
+        {
+          "path": "electron-dock/mx-launcher/server/scripts/site-slot-artifact-materializer.mjs",
+          "sha256": "cb2faeb095129a17d5aa7bee91f5e64b14215faea8dcbd15e0222d968f61c1ad"
+        },
+        {
+          "path": "electron-dock/mx-launcher/server/package.json",
+          "sha256": "71fb32d41f39a698ac63d7fc2f0bcead02d0d7586ac561c67fdefafbd322113e"
+        }
+      ]
+    },
+    {
+      "id": "R07",
+      "name": "DNS zones, records and HTTP gateway configuration",
+      "classification": "reuse-with-adapter",
+      "reuse": "Reuse DNS/proxy models; replace ConfigMap apply, fixed addresses, cluster DNS and host resolver file assumptions.",
+      "packageIds": [
+        "server"
+      ],
+      "files": [
+        {
+          "path": "electron-dock/mx-launcher/server/src/store/domain.ts",
+          "sha256": "4884bc1945865237feae60b10121cc76aaa10654a82fec4616e7cd38dd3df273"
+        },
+        {
+          "path": "electron-dock/mx-launcher/server/src/store/postgres.ts",
+          "sha256": "b23d0c6533b1c8d14b9af3ecd9d3d92e5e737b26ae902e685703b8d110bf7438"
+        },
+        {
+          "path": "electron-dock/mx-launcher/server/src/config.ts",
+          "sha256": "c891daa72aaf9d97df05516f9929f95fe93a93deebfedd38810ae6ed9ccc3cec"
+        },
+        {
+          "path": "electron-dock/mx-launcher/deploy/k8s/internal-shadow/15-dns-control-target.yaml",
+          "sha256": "a691626ed8050b7fbfc1d1bc194528b204cf7eff001115bf92255047b8284296"
+        },
+        {
+          "path": "electron-dock/mx-launcher/server/package.json",
+          "sha256": "71fb32d41f39a698ac63d7fc2f0bcead02d0d7586ac561c67fdefafbd322113e"
+        }
+      ]
+    },
+    {
+      "id": "R08",
+      "name": "Internal host runner and WireGuard runtime",
+      "classification": "reuse-with-adapter",
+      "reuse": "Reuse network capabilities; provide native service lifecycle and controlled host helpers for each platform.",
+      "packageIds": [
+        "server",
+        "wireguard"
+      ],
+      "files": [
+        {
+          "path": "electron-dock/mx-launcher/server/scripts/internal-service-peer-host-runner.mjs",
+          "sha256": "1f833cbee270f1255c45deb10264c49074da71159d3f5b66b37ec010923982c9"
+        },
+        {
+          "path": "electron-plugin/packages/electron-core-wireguard/src/index.ts",
+          "sha256": "7f716e85d163113e402de63628d877cfc653cc1b8c8703bc235fda60673db87c"
+        },
+        {
+          "path": "electron-dock/mx-launcher/scripts/manage.sh",
+          "sha256": "f357e2ea9ea308e60b8cc28f9fe3ab5e9cad65a4d29b1fc2e06f1f85aad5fcd2"
+        },
+        {
+          "path": "electron-dock/mx-launcher/server/package.json",
+          "sha256": "71fb32d41f39a698ac63d7fc2f0bcead02d0d7586ac561c67fdefafbd322113e"
+        },
+        {
+          "path": "electron-plugin/packages/electron-core-wireguard/package.json",
+          "sha256": "937528768deb195e83b7dc77bb2b8bd738611dbb96b87ee10b190a75326ccd36"
+        }
+      ]
+    },
+    {
+      "id": "R09",
+      "name": "Network snapshot, route plan and client SDK",
+      "classification": "reuse-core",
+      "reuse": "Reuse protocol/state-machine foundations; add versioned deployment configuration while preserving product isolation.",
+      "packageIds": [
+        "core",
+        "standalone",
+        "electron-launcher"
+      ],
+      "files": [
+        {
+          "path": "electron-dock/mx-launcher/packages/launcher-core/src/index.ts",
+          "sha256": "a6c990a291f94285fecb4a6fb731cbe1ee111d16f91b0ec51f898aef9cc5b923"
+        },
+        {
+          "path": "electron-dock/mx-launcher/packages/launcher-standalone/src/index.ts",
+          "sha256": "b3ccf0deea753e2bce9f9ea652bda5f90e4e923bd8493c0f8efe94d9dbab765a"
+        },
+        {
+          "path": "electron-dock/mx-launcher/packages/electron-launcher/src/index.ts",
+          "sha256": "7d0bc5ad315b967207f3058bc15b767cf8609274119a6ededa9055d4894713ff"
+        },
+        {
+          "path": "electron-dock/mx-launcher/packages/launcher-core/package.json",
+          "sha256": "031e1dc752f96f1e033ea23e2f3cad64a44850ebd76a20e6d13be8bb74997c75"
+        },
+        {
+          "path": "electron-dock/mx-launcher/packages/launcher-standalone/package.json",
+          "sha256": "aa66d141c1aebdc0c118727c4cc52b75b22394dad2285294a79a67bb1dc713e8"
+        },
+        {
+          "path": "electron-dock/mx-launcher/packages/electron-launcher/package.json",
+          "sha256": "42beec9b46fd9b71fe2e4e872c6c7a098a132e8f4432ecd358f54e5b47ab88f3"
+        }
+      ]
+    },
+    {
+      "id": "R10",
+      "name": "MinCave bootstrap, configuration and updates",
+      "classification": "adapt",
+      "reuse": "Add trusted deployment import and independent IP/domain bootstrap; retain explicit legacy product compatibility.",
+      "packageIds": [
+        "mincave"
+      ],
+      "files": [
+        {
+          "path": "electron-dock/mx-launcher/demos/mx-h2i/src/main-runtime.cjs",
+          "sha256": "5674f2d90a6a7b38a000fc017a395d1fe97b68c73a18e733f661961c9ef5e4d8"
+        },
+        {
+          "path": "electron-dock/mx-launcher/demos/mx-h2i/scripts/bootstrap-domain-safety.test.mjs",
+          "sha256": "0754f3e31b76ae6dd6bf87cbcd3336a6f11c8c5e7906ffa88f1ee4a5e7808d24"
+        },
+        {
+          "path": "electron-dock/mx-launcher/demos/mx-h2i/scripts/split-dns-policy.test.mjs",
+          "sha256": "b7013da348caaa28822ee3bfab5110a59acf821252737a1aee59c398bd5433be"
+        },
+        {
+          "path": "electron-dock/mx-launcher/demos/mx-h2i/package.json",
+          "sha256": "cb0b06ebbaac25f2f70f7c20cfcbd28a322a9d258d86533beed2d7304f46bbb9"
+        }
+      ]
+    },
+    {
+      "id": "R11",
+      "name": "Client split DNS, NRPT, resolver and ownership",
+      "classification": "reuse-with-adapter",
+      "reuse": "Reuse client network execution/ownership; deliver domains, nameservers and policy versions from the deployment contract.",
+      "packageIds": [
+        "electron-launcher",
+        "mincave"
+      ],
+      "files": [
+        {
+          "path": "electron-dock/mx-launcher/packages/electron-launcher/src/wireguard.ts",
+          "sha256": "4502d90a40de312ef1d40c8786094de20b104edf7c329b871fbd3750d3231d9e"
+        },
+        {
+          "path": "electron-dock/mx-launcher/packages/electron-launcher/src/system-domain-proxy.ts",
+          "sha256": "8d84ed43fa54e2927d48fa7133f19669a4b35ec94bb39b5c13d909b40db0e1e4"
+        },
+        {
+          "path": "electron-dock/mx-launcher/demos/mx-h2i/native/windows-network-service/main_windows.go",
+          "sha256": "22fa5a83a967ecd193d39722133611ea5fc2a020c90c7aa43bf0127982aa0624"
+        },
+        {
+          "path": "electron-dock/mx-launcher/demos/mx-h2i/src/windows-network-service.cjs",
+          "sha256": "25c072f70acebf0e982fb2afad7cc56d2010c181cd92539bf7a7a17f20d0dc64"
+        },
+        {
+          "path": "electron-dock/mx-launcher/packages/electron-launcher/package.json",
+          "sha256": "42beec9b46fd9b71fe2e4e872c6c7a098a132e8f4432ecd358f54e5b47ab88f3"
+        },
+        {
+          "path": "electron-dock/mx-launcher/demos/mx-h2i/package.json",
+          "sha256": "cb0b06ebbaac25f2f70f7c20cfcbd28a322a9d258d86533beed2d7304f46bbb9"
+        }
+      ]
+    },
+    {
+      "id": "R12",
+      "name": "Operation plans, tasks and worker results",
+      "classification": "adapt",
+      "reuse": "Converge existing plan/task contracts and bootstrap handoff; preserve idempotence and unknown-result reconciliation.",
+      "packageIds": [
+        "server"
+      ],
+      "files": [
+        {
+          "path": "electron-dock/mx-launcher/server/scripts/service-operations-agent.mjs",
+          "sha256": "6cbd28d21142d3d71398473c87c0f56db99d6ad0318eaea23682a9e88d75a9f0"
+        },
+        {
+          "path": "electron-dock/mx-launcher/server/scripts/site-slot-worker-run.mjs",
+          "sha256": "05c812792830f353b16ab9ab9c30a2ca03b9d7497c5cbb3ca035a245d29472e8"
+        },
+        {
+          "path": "electron-dock/mx-launcher/server/src/types.ts",
+          "sha256": "d3b608346e665629786a020900c3109bbf0d33f47637962c4d54552906117233"
+        },
+        {
+          "path": "electron-dock/mx-launcher/server/package.json",
+          "sha256": "71fb32d41f39a698ac63d7fc2f0bcead02d0d7586ac561c67fdefafbd322113e"
+        }
+      ]
+    },
+    {
+      "id": "R13",
+      "name": "Existing operations UI and CLI wizard",
+      "classification": "reuse-with-adapter",
+      "reuse": "Reuse interaction components with one schema/plan/event contract; add first-install UI without simulating a TTY.",
+      "packageIds": [
+        "desktop",
+        "tunnel-cli"
+      ],
+      "files": [
+        {
+          "path": "electron-dock/mx-launcher/desktop/service-operations.js",
+          "sha256": "5d4f462e9081a77906e5060379a9f3a15ffba818976d9a497dc464326bd77757"
+        },
+        {
+          "path": "electron-dock/mx-launcher/desktop/service-operations-catalog.js",
+          "sha256": "a6bb843edab8fad3fe0b7b8e9d1d9403035b6dbb930a04a0d1a6254cc2b9873c"
+        },
+        {
+          "path": "electron-plugin/packages/tunnel-cli/src/edge.ts",
+          "sha256": "c36ffbb3fe9e702d9be77b291dda87e4bec8cc4e2bbf2557e9d30417be84b1b8"
+        },
+        {
+          "path": "electron-dock/mx-launcher/desktop/package.json",
+          "sha256": "cbc3628e173b561b88b5bf7cf25037510d040e6418230c802d3c430723fc2389"
+        },
+        {
+          "path": "electron-plugin/packages/tunnel-cli/package.json",
+          "sha256": "f4e26dfc984af79fb8fed0c31f4cf25481112ec5310d6d3eb0fc11665e07408e"
+        }
+      ]
+    },
+    {
+      "id": "R14",
+      "name": "Desktop, MinCave full package and ASAR delivery",
+      "classification": "adapt",
+      "reuse": "Add a separate complete Internal package; reuse client release contracts, version negotiation and upgrade isolation.",
+      "packageIds": [
+        "desktop",
+        "mincave"
+      ],
+      "files": [
+        {
+          "path": "electron-dock/mx-launcher/desktop/electron-builder.yml",
+          "sha256": "69ced1df1c00c8ab50ea3f42d086457bf01921a12dabe32ff85b83067e999e4b"
+        },
+        {
+          "path": "electron-dock/mx-launcher/desktop/main.cjs",
+          "sha256": "244aa1bf1110a9044a75d374ab7972fa13aa25a825bfed8b3ce60ed3df56a5eb"
+        },
+        {
+          "path": "electron-dock/mx-launcher/demos/mx-h2i/electron-builder.config.cjs",
+          "sha256": "4744ec8c2fa7ba0e2893b079c17f425278974dc335e29d0a45d7200359bb3608"
+        },
+        {
+          "path": "electron-dock/mx-launcher/demos/mx-h2i/scripts/build-asar-update.mjs",
+          "sha256": "55879b4d58eba2abebe17dfce1c0f47cdb7ed7555fc3ec4f6d34406e8c163796"
+        },
+        {
+          "path": "electron-dock/mx-launcher/desktop/package.json",
+          "sha256": "cbc3628e173b561b88b5bf7cf25037510d040e6418230c802d3c430723fc2389"
+        },
+        {
+          "path": "electron-dock/mx-launcher/demos/mx-h2i/package.json",
+          "sha256": "cb0b06ebbaac25f2f70f7c20cfcbd28a322a9d258d86533beed2d7304f46bbb9"
+        }
+      ]
+    }
+  ]
+}

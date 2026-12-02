@@ -12,5 +12,6 @@ kubeconfig*
 # 本地状态、报告、图册的生成物检查文件
 .state/
 reports/
+dist/
 docs/atlas/*.visual-check.*
 docs/atlas/*.delivery.json

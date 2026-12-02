@@ -1,0 +1,12 @@
+{
+  "name": "@qpjoy/launcher-bootstrap",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node src/cli.mjs serve",
+    "test": "node --test test/*.test.mjs",
+    "package:windows": "node scripts/package-windows.mjs"
+  }
+}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity version="0.1.0.0" name="QPTunnel.Elevation" type="win32" processorArchitecture="amd64" />
+  <description>QP Tunnel</description>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges>
+    <!-- Elevation is explicit at the call site; verification remains read-only and non-elevated. -->
+    <requestedExecutionLevel level="asInvoker" uiAccess="false" />
+  </requestedPrivileges></security></trustInfo>
+</assembly>

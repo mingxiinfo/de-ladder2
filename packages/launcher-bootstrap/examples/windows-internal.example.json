@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "deploymentId": "lab",
+  "internal": {
+    "id": "internal-1",
+    "os": "windows",
+    "runtime": "native",
+    "dataDir": "C:\\ProgramData\\QPJoyLauncher-lab",
+    "ports": { "api": 18090, "identity": 18443, "dns": 53 },
+    "database": { "mode": "managed", "port": 15432 }
+  },
+  "domestic": {
+    "id": "domestic-1",
+    "os": "linux",
+    "runtime": "native",
+    "ssh": {
+      "host": "203.0.113.10",
+      "port": 22,
+      "user": "deploy",
+      "identityFile": "",
+      "knownHostsFile": ""
+    }
+  },
+  "network": {
+    "driver": "wireguard",
+    "endpoint": { "host": "203.0.113.10", "port": 51828 },
+    "subnet": "10.203.0.0/24",
+    "domesticAddress": "10.203.0.1",
+    "internalAddress": "10.203.0.2",
+    "clientSubnet": "10.204.0.0/24",
+    "lanCidrs": []
+  },
+  "access": {
+    "publicBaseUrl": "https://203.0.113.10",
+    "issuer": "https://203.0.113.10/identity",
+    "tls": { "mode": "private-ca" },
+    "dns": { "zone": "lab.internal", "server": "10.203.0.2" }
+  }
+}

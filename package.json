@@ -1,0 +1,20 @@
+{
+  "name": "de-ladder2",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "setup": "npm --prefix packages/launcher-runtime ci",
+    "setup:desktop": "npm --prefix packages/launcher-desktop ci",
+    "dev": "node packages/launcher-bootstrap/scripts/dev.mjs --open",
+    "dev:bundle": "node packages/launcher-bootstrap/scripts/dev.mjs --prepare-bundle --open",
+    "desktop:dev": "node packages/launcher-desktop/scripts/dev.mjs",
+    "desktop:bundle": "node packages/launcher-desktop/scripts/dev.mjs --prepare-bundle",
+    "connect:dev": "node packages/h2i-client-adapter/scripts/dev.mjs",
+    "test": "node --test packages/launcher-bootstrap/test/*.test.mjs packages/launcher-runtime/test/*.test.mjs packages/launcher-desktop/test/*.test.mjs packages/h2i-client-adapter/test/*.test.mjs",
+    "verify:package": "node packages/launcher-bootstrap/scripts/dev.mjs --verify-only",
+    "build:windows": "node packages/launcher-bootstrap/scripts/package-windows.mjs",
+    "build:desktop:windows": "node packages/launcher-bootstrap/scripts/package-desktop-windows.mjs"
+  }
+}

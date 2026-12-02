@@ -35,10 +35,26 @@
 | 27 | [第四轮决策](27.decisions-round4-egress-dirs-db-instances.md) | 经 Domestic 出网；大文件走不走代理；`services/` 和 `projects/`；数据库实例怎么分 |
 | 28 | [监控、Launcher 的角色与自动化](28.monitoring-launcher-role-and-automation.md) | Prometheus 这一套重不重；Launcher 该不该当控制面；自动化和测试放哪 |
 | 29 | [交接](29.handoff-and-next-steps.md) | 现在到哪了；下次从哪继续 |
+| 30 | [Launcher v2 优先级与规划](30.launcher-v2-priority-and-roadmap.md) | Launcher/MinCave 优先；Linux/Windows/macOS Internal、Linux Domestic、多机容灾、堡垒机与可选 Docker/K8s |
+| 31 | [安装控制台与 tunnel-cli 复用](31.installation-console-bootstrap-and-tunnel-reuse.md) | 无公网 Internal 主动 SSH 推送到 Linux Domestic；三系统本机安装、图形/CLI/控制台共用执行器 |
+| 32 | [原生安装包与 IP/DNS 迁移](32.native-internal-package-address-and-dns.md) | 无域名首次部署、后续配置生效、Electron 与系统服务、K8s 运行单元原生化、split DNS/NRPT |
+| 33 | [P0 P1 跳板任务拆解](33.p0-p1-jump-access-task-breakdown.md) | 当前执行计划；6 项 P0、18 项 P1、v1 复用/改造、依赖与三系统验收；跳板→堡垒机→多机 |
+| 34 | [本机引导实现与 Windows 预览](34.launcher-bootstrap-implementation.md) | 已实现的配置/计划/预检/控制台/持久记录，Windows 便携预览、启动命令和未完成边界 |
+| 35 | [原生 Internal 与站点安装](35.native-runtime-and-site-installation.md) | Neon Void、独立 Core/PG/Identity、原生 H2I 与 MinCave、DNS/peer 执行、当前测试证据和平台边界 |
+| 36 | [三步安装与站点协议](36.simple-installation-and-site-protocols.md) | 最少填写、后台安装编排、SSH 密码与主机指纹确认、WireGuard/OpenVPN 回传范围 |
+| 37 | [源码开发、运行快照与本机 DNS](37.source-development-and-runtime-snapshots.md) | npm 同一开发入口、独立配置、完整性、当前后台快照、保护副本边界与 DNS 15353 |
+| 38 | [QPJoy 桌面与产品界面](38.qpjoy-desktop-and-product-interface.md) | Electron 与网页共用控制台、概览/安装/高级、马形品牌、客户端改名及兼容边界 |
+| 39 | [向导恢复与安装幂等性](39.setup-resume-and-installation-idempotency.md) | 跨窗口草稿与进度、重新设置、独立配置文件、同配置复用与中断恢复 |
+| 40 | [QP Tunnel、提权与密码保存](40.qp-tunnel-elevation-and-credentials.md) | 产品改名、8 位起登录密码、Windows UAC 安装会话、DPAPI 密码保存与 ACL 检查修复 |
+| 41 | [安装日志与诊断导出](41.installation-logs-and-diagnostics.md) | 安装事件、运行日志、脱敏诊断下载、受保护记录读取与公网 AppArmor 故障修复 |
+| 42 | [管理员本机预检与重试](42.elevated-local-preflight-and-retry.md) | ProgramData 权限错误、固定只读预检 RPC、已有授权复用与重试边界 |
+| 43 | [Windows 服务探针与 QP Tunnel 授权程序](43.windows-service-probe-and-branded-elevation.md) | 服务目录安全检查优化、阶段进度、开发 helper 品牌；性能、真实 UAC 与完整检查已验证 |
+| 44 | [公网入口与本机服务发布](44.public-entry-and-service-publishing.md) | 安装完成后 HTTPS/WireGuard 排障、管理地址、真实回源健康检查、只读端口对照与待实现应用网关 |
+| 45 | [内置网关与服务映射](45.gateway-service-management-and-client-dev.md) | 共享管理页、账号恢复、H2I/公网映射、显式网关升级及 Mac 客户端开发验证 |
 
-**接着做：先读 29。** 第一次读：01 → 16 → 21 → 27 → 03 → 17 → 11。要动手：14 → 19 → 22 → 12。
+**接着做：先读 44 的公网入口排障与应用发布边界，再读 43 的 Windows 服务探针、进度与授权程序，及 42 的管理员本机预检与重试、41 的日志和诊断、40 的 QP Tunnel 命名与密码保存、39 的向导恢复；按 33 的任务门槛推进。** 43 的最终性能、真实 helper UAC 和完整检查已验证。当前已安装并放行云端端口，Nginx 回源故障已现场修复，公网管理页、身份发现及真实隧道回环通过；外部 H2I 登录和业务访问仍待验收。可编辑端口发布和通用应用网关仍待实现，应用将分别选择仅 H2I 访问或公网直接访问。Windows 本机 H2I/MinCave API 的既有验收不能代替外部客户端验收。P0/P1 未整体完成，仍按跳板→堡垒机→多机推进。
 
-03–14 是第一轮设计，16–20 是第二轮，21–26 是第三轮，27–28 是第四轮。被后面取代的部分在各自的状态行里标明了。两处说法不一致时以编号大的为准。
+03–14 是第一轮设计，16–20 是第二轮，21–26 是第三轮，27–28 是第四轮，30–33 是 Launcher 优先的设计与任务计划，34 开始记录本机引导实现。两处说法不一致时以编号大的为准；任务拆解、建议和待确认项不视为已实现。
 
 ## 相关工程的文档
 

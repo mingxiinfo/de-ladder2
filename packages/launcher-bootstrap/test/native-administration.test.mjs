@@ -1,0 +1,142 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { nativeServicesRequest } from '../src/native-services-transport.mjs';
+import { BootstrapState } from '../src/state.mjs';
+import { createPlan } from '../src/plan.mjs';
+import { startBootstrapServer } from '../src/server.mjs';
+import { nativeAdminAccount } from '../../launcher-runtime/src/admin-account.mjs';
+import { validateRuntimeRequest } from '../src/windows-elevation-worker.mjs';
+
+const example = JSON.parse(await readFile(new URL('../examples/windows-internal.example.json', import.meta.url), 'utf8'));
+const secrets = { opsToken: 'fixture-ops-token-never-send-to-ui-123456789', adminUserId: 'usr_real_admin', adminAccount: 'actual-admin', initialPassword: 'old-password-never-read' };
+const serviceSnapshot = () => ({ revision: 3, appliedRevision: 3, services: [], appliedServices: [], task: null, capabilities: { protocols: ['http', 'tcp', 'udp'] }, ports: {} });
+
+test('service transport pins loopback, deployment CA and SNI and never forwards browser credentials', async () => {
+  let invocation, sent, readPath;
+  const runtime = { profile: example, secrets, pki: { caFile: 'owned-ca-file' } };
+  const result = await nativeServicesRequest(runtime, { method: 'PUT', body: { expectedRevision: 3, requestId: 'request-123', services: [] } }, {
+    read: async path => { readPath = path; return Buffer.from('fixture-ca'); },
+    request(options, callback) {
+      invocation = options; const request = new EventEmitter(); request.destroy = () => {};
+      request.end = body => { sent = JSON.parse(body); queueMicrotask(() => { const response = new PassThrough(); response.statusCode = 202; callback(response); response.end(JSON.stringify({ taskId: 'request-123', revision: 4 })); }); }; return request;
+    }
+  });
+  assert.equal(readPath, 'owned-ca-file'); assert.equal(invocation.hostname, '127.0.0.1'); assert.equal(invocation.port, example.internal.ports.identity);
+  assert.equal(invocation.servername, 'launcher.' + example.access.dns.zone); assert.equal(invocation.rejectUnauthorized, true); assert.equal(invocation.agent, false);
+  assert.equal(invocation.headers.Host, new URL(example.access.publicBaseUrl).host); assert.equal(invocation.headers['x-qp-native-console-key'], secrets.opsToken);
+  assert.equal(invocation.headers.Origin, undefined); assert.equal(invocation.headers.Cookie, undefined); assert.equal(invocation.headers.Authorization, undefined);
+  assert.equal(invocation.path, '/admin-api/native/services'); assert.equal(sent.expectedRevision, 3); assert.deepEqual(result, { taskId: 'request-123', revision: 4 });
+});
+
+test('service transport rejects arbitrary destinations and redacts connection errors', async () => {
+  const runtime = { profile: example, secrets, pki: { caFile: 'owned' } };
+  for (const options of [{ url: 'https://evil.test' }, { method: 'DELETE' }, { method: 'GET', taskId: '../../secret' }, { method: 'PUT', taskId: 'request-123', body: {} }, { method: 'GET', body: {} }]) {
+    await assert.rejects(nativeServicesRequest(runtime, options, { read: async () => { throw new Error('must not read'); } }), { status: 400 });
+  }
+  await assert.rejects(nativeServicesRequest(runtime, {}, { read: async () => Buffer.from('ca'), request() {
+    const request = new EventEmitter(); request.end = () => queueMicrotask(() => request.emit('error', new Error(secrets.opsToken))); request.destroy = () => {}; return request;
+  } }), error => error.status === 503 && !error.message.includes(secrets.opsToken));
+});
+
+test('fixed transport preserves safe revision errors and never relays arbitrary upstream text', async () => {
+  async function response(value) { return nativeServicesRequest({ profile: example, secrets, pki: { caFile: 'owned' } }, {}, { read: async () => Buffer.from('ca'), request(_options, callback) {
+    const request = new EventEmitter(); request.destroy = () => {}; request.end = () => queueMicrotask(() => { const incoming = new PassThrough(); incoming.statusCode = 409; callback(incoming); incoming.end(JSON.stringify(value)); }); return request;
+  } }); }
+  await assert.rejects(response({ code: 'SERVICE_REVISION_CONFLICT', message: '配置已更新' }), { status: 409, code: 'SERVICE_REVISION_CONFLICT', message: '配置已更新' });
+  await assert.rejects(response({ message: secrets.opsToken }), error => !error.message.includes(secrets.opsToken));
+});
+
+async function fixture(t, { domesticResult, localFailure } = {}) {
+  const directory = await mkdtemp(join(tmpdir(), 'native-admin-test-')), profile = structuredClone(example);
+  profile.internal.dataDir = join(directory, 'runtime');
+  const state = new BootstrapState(directory); await state.initialize(); await state.saveProfile(profile, 0);
+  const configFile = join(profile.internal.dataDir, 'runtime.json');
+  await state.saveRuntimeReference({ schemaVersion: 1, configFile, deploymentId: profile.deploymentId, profileDigest: createPlan(profile).profileDigest, profileRevision: 1 });
+  const config = { schemaVersion: 1, profile, secrets: { ...secrets }, pki: { caFile: 'owned-ca' }, siteNetwork: { schemaVersion: 1 }, serviceInstall: { schemaVersion: 1 } };
+  const calls = { service: [], reset: [], upgrade: [] }, heldInputs = [];
+  const bundle = { coreDir: join(directory, 'core'), postgresDir: join(directory, 'postgres'), packageRoot: join(directory, 'bundle'), manifestFile: join(directory, 'bundle', 'package-manifest.json'), packageManifestDigest: 'a'.repeat(64) };
+  const dependencies = { verifyBundle: async () => true, verifyNetworkBundle: async () => false,
+    operations: { ownedRuntimeConfig: async file => { assert.equal(file, configFile); return config; }, readStatus: async () => ({ state: 'ready' }) },
+    serviceOperations: { inspectInstalledWindowsService: async () => ({ installed: true, owned: true, state: 'Running', ready: true }) },
+    adminOperations: { nativeAdminAccount, requestServices: async (owned, options) => {
+      assert.equal(owned, config); calls.service.push(structuredClone(options));
+      return options.method === 'PUT' ? { taskId: options.body.requestId, revision: 4 } : options.taskId ? { id: options.taskId, status: 'completed', events: [] } : serviceSnapshot();
+    }, resetNativeAdminPassword: async (owned, input) => {
+      assert.equal(owned, config); calls.reset.push({ ...input }); heldInputs.push(input);
+      return { status: 'completed', account: secrets.adminAccount, updatedAt: new Date().toISOString(), sessionsRevoked: true, tokensRevoked: 2 };
+    } },
+    upgradeOperations: { installDomesticServicesController: async (saved, options) => { assert.deepEqual(saved, profile); calls.upgrade.push({ target: 'domestic', password: options.sshPassword, apply: options.apply }); return domesticResult ?? { status: 'installed', stage: 'complete' }; },
+      upgradeWindowsRuntime: async (file, options) => { assert.equal(file, configFile); assert.equal(options.bundle.packageManifestDigest, bundle.packageManifestDigest); calls.upgrade.push({ target: 'windows' }); await options.onProgress('copying'); if (localFailure) throw new Error('private failure ' + secrets.opsToken); return { status: 'passed', phase: 'runtime-upgraded' }; } }
+  };
+  const app = await startBootstrapServer({ stateDir: directory, port: 0, runtimeBundle: bundle, runtimeDependencies: dependencies,
+    inspectors: { local: async () => { throw new Error('No real inspection'); }, domestic: async () => { throw new Error('No real SSH'); } } });
+  t.after(async () => { await app.close(); await rm(directory, { recursive: true, force: true }); });
+  const call = (path, method = 'GET', body, headers = {}) => fetch(app.url + path, { method, headers: { Authorization: 'Bearer ' + app.token, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  return { app, call, calls, heldInputs, directory, config, profile };
+}
+
+test('local API exposes only actual account and admin URL; password reset clears transient input and persists no password', async t => {
+  const setup = await fixture(t), response = await setup.call('/api/runtime/admin-account'); assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { account: secrets.adminAccount, managementUrl: new URL('/admin/', example.access.publicBaseUrl).href, expectedRevision: 1 });
+  const password = 'new-user-entered-password';
+  assert.equal((await setup.call('/api/runtime/admin-password', 'POST', { expectedRevision: 2, requestId: 'reset-stale', password })).status, 409);
+  assert.equal(setup.calls.reset.length, 0);
+  const changed = await setup.call('/api/runtime/admin-password', 'POST', { expectedRevision: 1, requestId: 'reset-valid', password }); assert.equal(changed.status, 200);
+  assert.equal((await changed.json()).sessionsRevoked, true); assert.equal(setup.calls.reset[0].password, password); assert.equal(setup.heldInputs[0].password, '');
+  const publicState = await (await setup.call('/api/state')).text(); assert.doesNotMatch(publicState, /new-user-entered-password|old-password-never-read|fixture-ops-token/);
+  assert.deepEqual(await setup.app.state.tasks(), []);
+  assert.equal((await setup.call('/api/runtime/admin-password', 'POST', { expectedRevision: 1, requestId: 'reset-hostile', password, userId: 'another-user' })).status, 422);
+});
+
+test('authenticated local services share the native revision protocol and reject alternate routes or origins', async t => {
+  const setup = await fixture(t);
+  assert.equal((await fetch(setup.app.url + '/api/runtime/services')).status, 401);
+  assert.equal((await setup.call('/api/runtime/services', 'GET', undefined, { Origin: 'https://evil.test' })).status, 403);
+  assert.equal((await setup.call('/api/runtime/services?host=evil.test')).status, 400);
+  assert.equal((await setup.call('/api/runtime/services')).status, 200);
+  const submitted = await setup.call('/api/runtime/services', 'PUT', { expectedRevision: 3, requestId: 'service-test', services: [] }); assert.equal(submitted.status, 202);
+  assert.deepEqual(await submitted.json(), { taskId: 'service-test', revision: 4 });
+  assert.equal((await setup.call('/api/runtime/services/tasks/service-test')).status, 200);
+  assert.equal((await setup.call('/api/runtime/services', 'PUT', { expectedRevision: 3, requestId: 'service-test', services: [], url: 'https://evil.test' })).status, 400);
+  assert.equal(setup.calls.service.length, 3); assert.deepEqual(setup.calls.service.map(item => item.method), ['GET', 'PUT', 'GET']);
+  for (const path of ['/runtime-services/services.js', '/runtime-services/services.css']) { const asset = await fetch(setup.app.url + path); assert.equal(asset.status, 200); assert.doesNotMatch(await asset.text(), /fixture-ops-token/); }
+});
+
+test('gateway upgrade is durable and idempotent, installs Domestic before Windows and never stores SSH credentials', { skip: process.platform !== 'win32' }, async t => {
+  const setup = await fixture(t); const request = { expectedRevision: 1, requestId: 'gateway-test-1', sshPassword: 'fixture-ssh-transient' };
+  const response = await setup.call('/api/runtime/gateway-upgrade', 'POST', request); assert.equal(response.status, 202); const task = await response.json(); await setup.app.tasks.settled();
+  assert.deepEqual(setup.calls.upgrade.map(item => item.target), ['domestic', 'windows']); assert.equal(setup.calls.upgrade[0].apply, true); assert.equal(setup.calls.upgrade[0].password, request.sshPassword);
+  const stored = await setup.app.state.task(task.taskId); assert.equal(stored.status, 'completed'); assert.equal(stored.result.phase, 'runtime-upgraded'); assert.equal(stored.progress.stages.every(item => item.status === 'completed'), true);
+  assert.doesNotMatch(JSON.stringify(stored), /fixture-ssh-transient|sshPassword|fixture-ops-token/);
+  const replay = await setup.call('/api/runtime/gateway-upgrade', 'POST', { expectedRevision: 1, requestId: request.requestId }); assert.equal(replay.status, 202); assert.equal((await replay.json()).taskId, task.taskId); assert.equal(setup.calls.upgrade.length, 2);
+  assert.equal((await setup.call('/api/runtime/gateway-upgrade', 'POST', { expectedRevision: 1, requestId: 'bad-path-1', configFile: 'C:\\other' })).status, 400);
+});
+
+test('unconfirmed Domestic upgrade prevents Windows changes and keeps an honest failed stage', { skip: process.platform !== 'win32' }, async t => {
+  const setup = await fixture(t, { domesticResult: { status: 'unknown', stage: 'publish' } });
+  const accepted = await (await setup.call('/api/runtime/gateway-upgrade', 'POST', { expectedRevision: 1, requestId: 'gateway-unknown' })).json(); await setup.app.tasks.settled();
+  const task = await setup.app.state.task(accepted.taskId); assert.deepEqual(setup.calls.upgrade.map(item => item.target), ['domestic']); assert.equal(task.status, 'failed'); assert.equal(task.progress.stages[0].status, 'unknown'); assert.equal(task.progress.stages[1].status, 'pending'); assert.match(task.error, /尚未确认/);
+});
+
+test('Windows failure after Domestic success preserves completed remote stage and redacts private errors', { skip: process.platform !== 'win32' }, async t => {
+  const setup = await fixture(t, { localFailure: true });
+  const accepted = await (await setup.call('/api/runtime/gateway-upgrade', 'POST', { expectedRevision: 1, requestId: 'gateway-local-fail' })).json(); await setup.app.tasks.settled();
+  const task = await setup.app.state.task(accepted.taskId); assert.equal(task.status, 'failed'); assert.equal(task.progress.stages[0].status, 'completed'); assert.equal(task.progress.stages[1].status, 'failed'); assert.match(task.progress.warning, /不代表两端均已回退/); assert.doesNotMatch(JSON.stringify(task), /fixture-ops-token|private failure/);
+});
+
+test('elevated native management accepts only fixed methods and constrained argument shapes', () => {
+  const message = { type: 'request', id: '1', args: [] };
+  for (const method of ['adminAccount', 'services']) assert.equal(validateRuntimeRequest({ ...message, method }).method, method);
+  for (const request of [
+    { ...message, method: 'serviceTask', args: ['../../path'] },
+    { ...message, method: 'saveServices', args: [{ expectedRevision: 0, requestId: 'request-ok', services: [], path: '/private' }] },
+    { ...message, method: 'resetAdminPassword', args: [{ expectedRevision: 1, requestId: 'request-ok', password: 'valid-password', userId: 'other' }] },
+    { ...message, method: 'upgradeGateway', args: [{ expectedRevision: 1, requestId: 'request-ok', executable: 'evil.exe' }] },
+  ]) assert.throws(() => validateRuntimeRequest(request));
+  assert.equal(validateRuntimeRequest({ ...message, method: 'resetAdminPassword', args: [{ expectedRevision: 1, requestId: 'request-ok', password: 'valid-password' }] }).method, 'resetAdminPassword');
+});
