@@ -4,6 +4,7 @@ de-llaaddddeerr 的第二层：Launcher v2、可选部署形态、多机运行�
 
 ## 当前第一优先级（2026-12-02）
 
+- 分支整合（2026-12-03）：`main=d26a741` 与 `prod=80c3a6b` 的审计见 `docs/46`。本轮只完成分析和模拟，没有导入 prod 代码。建议以 main 的 QP Tunnel 产品与安全边界为主线，按能力移植 prod；统一 Core 来源、文档编号与制品之前，不整支覆盖。prod 的“迁入源码”与本文件旧约束有策略分歧，46 的方案仍是待采纳建议，不能因另一分支文档编号更大自动改写本机路线。
 - 先做 Launcher 与 MX-H2I / MinCave，mx-rig、DataPort、Hub、mx-pay 等迁移暂缓。旧文档“Launcher 最后”“先建 K8s”的近期顺序已被 `docs/30` 取代。
 - 阶段顺序以 `docs/33` 为准：P0 契约与复用准备 → P1 完整跳板 → P2 堡垒机 → P3 多机负载与容灾 → P4 可选 Kubernetes。P0/P1 已拆成 24 项任务，已有部分实现产物，均未整体完成。`packages/launcher-bootstrap/` 已有 Neon Void 控制台、持久任务、本机服务操作与站点部署入口；`packages/launcher-runtime/` 已通过 Windows 真 PG/Core/Identity、HTTPS H2I 注册/快照、MinCave 本地会话与撤权测试。当前 Windows + Domestic 已有站点隧道与公网 HTTPS 实测（`docs/44`），不能据此宣称外部 H2I 或三平台验收完成。
 - 用户最新确认：公网 Linux Domestic 信息在包启动后的控制台输入，无需先提交或预登记 inventory；当前 Windows 优先。SharedAccess UDP 53 保留，新配置改用 Internal DNS 15353，本机共存已测，Domestic DNS 转换与外部 H2I 仍待验收。产品采用 QP Tunnel Internal / QP Tunnel Connect，Windows 安装时申请 UAC、默认加密保存 SSH 密码，详见 `docs/40`。
@@ -17,6 +18,7 @@ de-llaaddddeerr 的第二层：Launcher v2、可选部署形态、多机运行�
 
 ## 开始任何工作之前
 
+- 涉及 prod 合并时先读 `docs/46`；它记录固定提交、真实合并冲突和大文件范围，且明确哪些能力尚未实测或合入。
 - 接着上次做：先读 `docs/45`（内置网关、共享服务配置、显式升级与独立 Mac 验收），再读 `docs/44`（公网与隧道排障、端口和应用网关边界）、`docs/43`（Windows 服务探针、进度与授权程序）、`docs/42`（管理员本机预检与重试）、`docs/41`（日志、诊断与公网故障）、`docs/40`（QP Tunnel、UAC 与加密凭据）、`docs/39`（恢复、配置与幂等性）、`docs/38`（桌面产品入口）、`docs/37`（npm 与 DNS），再读 `docs/36`、`docs/35`（安装协议与原生服务边界）及 `docs/33`（任务依赖与验收）；按需读 30/31/32 的架构和设计。`docs/29` 是旧进度快照。30/31 的旧 P2/P3 顺序和 P1 双 API 前置验证已被 33 取代；33 原先 Linux-first 的近期顺序由 34 更新。
 - 读 `docs/README.md` 找到相关文档。两处说法不一致时以编号大的为准；建议、待确认和已实现必须区分。
 - 历史机器/项目登记在 `inventory/hosts.yaml` 和 `inventory/projects.yaml`，标着"待确认"的字段不是事实。新 Launcher 部署配置和检查记录由本机引导状态保存，不要求写入 inventory；不要把真实主机资料或凭据提交到源码清单。
