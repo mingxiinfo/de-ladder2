@@ -8,6 +8,7 @@ de-llaaddddeerr 的第二层：**Launcher v2、可选部署形态与多机运行
 
 ## 从哪看起
 
+- 克隆与归档：[docs/48](docs/48.prod-archive-and-clone-size.md)。远端已统一为 main，prod 完整历史离线归档；普通 clone 的 Git 包实测约 2.35 MiB。直接 `git clone https://github.com/mingxiinfo/de-ladder2.git`；已有仓库可 `git fetch --prune origin` 清除旧跟踪引用。
 - 本轮集成：[docs/47](docs/47.main-prod-integration.md)。唯一 Core 来源、统一构建命令、平台引擎摘要与许可证；[docs/46](docs/46.main-prod-unification-review.md) 保留分支审计历史。
 - 向导恢复与配置：[docs/39](docs/39.setup-resume-and-installation-idempotency.md)。同一状态目录恢复非密码草稿与安装进度，重新设置保留高级参数；配置、任务和向导分别保存。
 - 日志与诊断：[docs/41](docs/41.installation-logs-and-diagnostics.md)。安装页和高级设置可查看安装/运行日志并导出脱敏 JSON，安装中仍可使用；记录本次公网 AppArmor 失败原因及安装器修复。

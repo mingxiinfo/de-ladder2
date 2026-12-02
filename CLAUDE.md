@@ -4,6 +4,7 @@ de-llaaddddeerr 的第二层：Launcher v2、可选部署形态、多机运行�
 
 ## 当前第一优先级（2026-12-03）
 
+- 克隆体积（docs/48）：prod 完整历史已备份到本机独立 bundle 并恢复/fsck 验证，远端 prod 分支已删除，main 历史未重写；普通完整 clone 约 2.35 MiB。需要未移植能力时读取归档，不重新建立引用旧 prod 的远端分支或标签，也不整段历史合并。归档文件只在原本机 `.state/git-archives/`，不在新 clone 中。
 - 分支整合（2026-12-03）：已按 main 的 QP Tunnel 产品与安全边界分批集成 prod `80c3a6b` 的选定 Core、Connect 地址回退、平台引擎与验收素材，见 `docs/47`；不是整体合并 prod。用户批准本仓 `architecture/mx-launcher` 为唯一选定 Core 维护来源，`source-origin.json` 登记 206 个导入文件；Core 默认从本仓构建。既有受保护 runtime、现场配置与远端服务不随源码集成自动更新。最终回归和制品结果未登记前不得称全部通过。
 - 平台引擎统一由 `scripts/prepare-client-engines.mjs` 与 `inventory/client-engine-artifacts.json` 准备：五平台、10 个固定 npm 包，Mihomo 包 `0.1.6`、WireGuard 包 `0.1.2`，28 个原始资源与固定 prod 字节摘要一致；不是五平台执行验收。默认仅当前平台 WireGuard，显式选择才准备 Mihomo；沿用 os/cpu、resources 与 Electron extraResources 契约，构建时准备、运行时离线，缓存和二进制不入 Git。API 地址回退不是 VPN 换站；Docker/K8s/HA 与 macOS 真实跨机 H2I 仍是后续。
 - Internal Windows 打包已接入统一 WireGuard 准备器，v1 来源路径可选；本轮 501 项自动化、隔离 PG/Core/Identity smoke、Internal 包 11,867 文件和 Connect 包 106 文件校验通过，详见 docs/47。现役服务运行账号、启动方式和保护路径保持不变，未执行现场升级。Connect 仍要求受信系统 WireGuard / Homebrew 工具，准备资源不是自动安装客户端驱动。Mihomo 仅为可选资源，本轮未启用代理、订阅或出站功能。

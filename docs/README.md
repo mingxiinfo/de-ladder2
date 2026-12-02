@@ -53,6 +53,7 @@
 | 45 | [内置网关与服务映射](45.gateway-service-management-and-client-dev.md) | 共享管理页、账号恢复、H2I/公网映射、显式网关升级及 Mac 客户端开发验证 |
 | 46 | [main/prod 合并审计与统一建议](46.main-prod-unification-review.md) | 历史审计：分支差异、Core 来源、可移植能力、产品和配置冲突、大文件；选定建议已由 47 采纳 |
 | 47 | [main/prod 分批集成与统一构建](47.main-prod-integration.md) | 本仓统一 Core 来源、Connect API 地址回退、五平台引擎准备、样板与 k6；已集成范围、入口和未验收边界 |
+| 48 | [prod 归档与克隆体积](48.prod-archive-and-clone-size.md) | prod 完整离线归档、远端分支删除；普通 clone 约 2.35 MiB、恢复方法与后续主线约定 |
 
 **接着做：当前集成、源码来源与构建入口先读 47，审计过程看 46；产品现场结果看 45，再按需看 44–39 的历史排障；按 33 的任务门槛推进。** 当前已按 main 主线选取 prod Core、客户端选址、平台引擎与验收素材；不整体合并 prod，不修改既有运行快照。此前已实测 Windows/Domestic 网关升级、公网管理入口、HTTP 服务发布/范围切换/改端口/停用，以及 H2I 登录、租约、peer 同步和撤权；独立 Mac 的实际隧道、split DNS 与业务访问仍待验收。P0/P1 未整体完成，Docker/K8s 与多机高可用仍是后续。prod 的同号文档来自另一条路线，不直接覆盖这里的产品决策。
 
