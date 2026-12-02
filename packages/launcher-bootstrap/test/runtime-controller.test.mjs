@@ -87,6 +87,58 @@ async function fixture(t, { bundle = true, network = false, manifest = true, dev
     restart: async () => { await app.close(); await launch(); } };
 }
 
+test('protected runtime inspection reports authorization required, never an uninstalled service, and clears after recovery', async t => {
+  const setup = await fixture(t); await setup.prepare();
+  const owned = setup.operations.ownedRuntimeConfig, readStatus = setup.operations.readStatus;
+  const snapshot = async () => (await (await setup.call('/api/state')).json()).runtime;
+  const initial = await snapshot();
+  assert.equal(initial.status.inspectionCode, null); assert.equal(initial.service.status.installed, false); assert.equal(initial.service.status.state, 'NotInstalled');
+  for (const code of ['EACCES', 'EPERM']) for (const target of ['ownedRuntimeConfig', 'readStatus']) {
+    setup.operations[target] = async () => { throw Object.assign(new Error('private-runtime-secret'), { code }); };
+    const blocked = await snapshot();
+    assert.equal(blocked.status.inspectionCode, 'authorization-required'); assert.equal(blocked.status.phase, 'unknown');
+    assert.equal(blocked.status.systemServiceInstalled, null); assert.equal(blocked.service.status.installed, null);
+    assert.equal(blocked.service.status.state, 'Unknown'); assert.equal(blocked.service.status.ready, false);
+    assert.equal(blocked.capabilities.prepare, false); assert.equal(blocked.service.capabilities.install, false);
+    assert.match(blocked.status.error, /管理员授权/); assert.doesNotMatch(JSON.stringify(blocked), /private-runtime-secret/);
+    setup.operations.ownedRuntimeConfig = owned; setup.operations.readStatus = readStatus;
+    const recovered = await snapshot(); assert.equal(recovered.status.inspectionCode, null); assert.equal(recovered.status.error, null);
+  }
+});
+
+test('missing, malformed and foreign runtime state are not mislabeled as authorization failures', async t => {
+  const setup = await fixture(t); await setup.prepare();
+  const cases = [
+    [Object.assign(new Error('private-owner-detail'), { code: 'RUNTIME_OWNER_INVALID' }), 'ownership-mismatch'],
+    [Object.assign(new Error('private-config-detail'), { code: 'RUNTIME_CONFIG_INVALID' }), 'ownership-mismatch'],
+    [Object.assign(new Error('private-reference-detail'), { status: 409 }), 'ownership-mismatch'],
+    [new SyntaxError('private-json-detail'), 'runtime-state-invalid'],
+    [Object.assign(new Error('private-missing-detail'), { code: 'ENOENT' }), 'runtime-state-invalid'],
+    [new Error('private-inspection-detail'), 'inspection-failed'],
+  ];
+  for (const [error, code] of cases) {
+    setup.operations.ownedRuntimeConfig = async () => { throw error; };
+    const runtime = (await (await setup.call('/api/state')).json()).runtime;
+    assert.equal(runtime.status.inspectionCode, code); assert.equal(runtime.service.status.installed, null); assert.equal(runtime.service.status.state, 'Unknown');
+    assert.doesNotMatch(runtime.status.error, /管理员授权/); assert.doesNotMatch(JSON.stringify(runtime), /private-.*-detail/);
+  }
+});
+
+test('service probe errors stay unknown and cannot enable installation; a later successful probe replaces the error', async t => {
+  const setup = await fixture(t); await setup.prepare();
+  const config = setup.configs.values().next().value; config.serviceInstall = { schemaVersion: 1 };
+  for (const [error, code] of [[Object.assign(new Error('private-scm-detail'), { code: 'EPERM' }), 'authorization-required'], [new Error('private-scm-detail'), 'inspection-failed']]) {
+    setup.serviceOperations.inspectInstalledWindowsService = async () => { throw error; };
+    const runtime = (await (await setup.call('/api/state')).json()).runtime;
+    assert.equal(runtime.status.prepared, true); assert.equal(runtime.status.inspectionCode, code);
+    assert.equal(runtime.service.status.installed, null); assert.equal(runtime.service.status.state, 'Unknown'); assert.equal(runtime.service.capabilities.install, false);
+  }
+  setup.serviceOperations.inspectInstalledWindowsService = async () => ({ installed: true, owned: true, state: 'Running', ready: true });
+  const recovered = (await (await setup.call('/api/state')).json()).runtime;
+  assert.equal(recovered.status.phase, 'service-ready'); assert.equal(recovered.status.inspectionCode, null); assert.equal(recovered.status.error, null);
+  assert.equal(recovered.status.systemServiceInstalled, true); assert.equal(recovered.service.status.installed, true);
+});
+
 test('install API performs the complete runtime sequence with durable stage state', {skip:process.platform !== 'win32'}, async t => {
   const setup = await fixture(t, { network: true });
   setup.inspectors.domestic = async () => ({ status: 'warning', checks: [{ id: 'fixture', status: 'warning', message: 'Only fixture execution.' }] });

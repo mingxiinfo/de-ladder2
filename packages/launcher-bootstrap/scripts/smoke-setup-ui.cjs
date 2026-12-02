@@ -253,9 +253,37 @@ async function screenshot(name) {
   server.runtime.snapshot = async (...args) => { const value = await originalSnapshot(...args); value.status = { ...value.status, phase:'service-stopped', prepared:true, profileMatches:true, systemServiceInstalled:true }; value.service.status = { installed:true, ready:false, state:'Stopped' }; return value; };
   server.installation.snapshot = async (...args) => { const value = await originalInstallSnapshot(...args); value.status = { ...value.status, phase:'completed', profileMatches:true }; return value; };
   await openWindow(); await click('review-installation');
-  assert.match(await get(`document.getElementById('install-status').textContent`), /服务未就绪/);
+  assert.match(await get(`document.getElementById('install-status').textContent`), /服务已停止/);
+  assert.equal(await get(`document.getElementById('install-button').textContent`), '启动后台服务');
   assert.match(await get(`document.getElementById('install-detail').textContent`), /已停止/); checks.push('completed task does not claim stopped service is running');
   const shot = await window.webContents.capturePage(); await writeFile(join(output, 'installed-restart.png'), shot.toPNG());
+  const inspectionElevation = server.runtime.elevationStatus, inspectionEnsure = server.runtime.ensureElevated, inspectionRuntimeSnapshot = server.runtime.snapshot;
+  let inspected = false, inspectionRequests = 0, inspectionInstallRequests = 0, inspectionPrompt;
+  server.runtime.elevationStatus = () => ({available:true,elevated:inspected,requesting:false});
+  server.runtime.ensureElevated = async () => {
+    inspectionRequests++; inspectionPrompt=await get(`document.getElementById('message').textContent`);
+    assert.equal((await checkpoint()).view,'setup');
+    inspected=true; return server.runtime.elevationStatus();
+  };
+  server.runtime.snapshot = async (...args) => {
+    const value=await originalSnapshot(...args);
+    value.status={...value.status,phase:inspected?'service-ready':'unknown',prepared:inspected,profileMatches:inspected,profileRevision:saved.revision,deploymentId:saved.profile.deploymentId,systemServiceInstalled:inspected?true:null,inspectionCode:inspected?null:'authorization-required'};
+    value.service.status={installed:inspected?true:null,ready:inspected,state:inspected?'Running':'Unknown'};
+    value.capabilities.prepare=false; return value;
+  };
+  server.installation.submit = async () => { inspectionInstallRequests++; throw new Error('State inspection must never install'); };
+  await openWindow(); await evaluate(`document.querySelector('[data-view="setup"]').click();document.querySelector('[data-step="1"]').click()`);
+  assert.match(await get(`document.getElementById('install-status').textContent`),/待授权核对状态/);
+  assert.equal(await get(`document.getElementById('install-button').textContent`),'授权核对状态');
+  assert.equal(await get(`document.getElementById('admin-password').value`),'');
+  await screenshot('installed-awaiting-inspection.png'); await click('install-button');
+  await until(()=>get(`document.getElementById('service-status').textContent==='常驻运行中'`),'Authorized inspection did not reveal existing running service');
+  assert.equal(inspectionRequests,1); assert.equal(inspectionInstallRequests,0);
+  assert.match(inspectionPrompt,/核对已安装服务的运行状态/); assert.doesNotMatch(inspectionPrompt,/配置后台服务和网络隧道/);
+  assert.equal(await get(`document.getElementById('setup-save-error').hidden`),true);
+  await screenshot('installed-inspection-confirmed.png');
+  checks.push('completed installation authorizes read-only status inspection with no password or installation submission');
+  server.runtime.elevationStatus=inspectionElevation; server.runtime.ensureElevated=inspectionEnsure; server.runtime.snapshot=inspectionRuntimeSnapshot; server.installation.submit=originalSubmit;
   assert.equal((await server.state.tasks()).length, 0); checks.push('no real installation, preflight or remote task executed');
   // Diagnostics use only fixture files below this test's isolated output directory.
   const diagnosticProfile = structuredClone(saved.profile), dataDir = join(output, 'diagnostic-runtime');
@@ -364,7 +392,7 @@ async function screenshot(name) {
   const servicesSaved=await server.state.profile();let servicesElevated=false,serviceAuthorizations=0,serviceWrites=0,resetWrites=0,resetBody;
   let serviceState={revision:0,appliedRevision:0,services:[],appliedServices:[],task:null,gateway:{phase:'ready'},capabilities:{protocols:['http','tcp','udp']},ports:{internalAddress:'10.203.0.2',publicHost:'203.0.113.74'}};
   server.runtime.elevationStatus=()=>({available:true,elevated:servicesElevated,requesting:false,authorization:{appName:'QP Tunnel',publisher:'unknown',development:true}});
-  server.runtime.ensureElevated=async()=>{serviceAuthorizations++;servicesElevated=true;return server.runtime.elevationStatus();};
+  server.runtime.ensureElevated=async()=>{serviceAuthorizations++;assert.equal((await checkpoint()).view,'overview');servicesElevated=true;return server.runtime.elevationStatus();};
   server.runtime.snapshot=async(...args)=>{const value=await originalSnapshot(...args);value.status={...value.status,phase:'service-ready',prepared:true,profileMatches:true,profileRevision:servicesSaved.revision,deploymentId:servicesSaved.profile.deploymentId,profileDigest:'fixture-managed-profile',systemServiceInstalled:true};value.service.status={installed:true,ready:true,state:'Running'};value.gatewayUpgrade={available:true,reason:null};return value;};
   server.runtime.services=async()=>structuredClone(serviceState);
   server.runtime.saveServices=async body=>{assert.equal(servicesElevated,true);assert.equal(body.expectedRevision,serviceState.revision);serviceWrites++;serviceState={...serviceState,revision:serviceState.revision+1,appliedRevision:serviceState.revision+1,services:body.services,appliedServices:body.services,task:{id:body.requestId,status:'completed',events:[{at:new Date().toISOString(),stage:'completed',message:'测试转发配置已应用'}]}};return {taskId:body.requestId,revision:serviceState.revision};};
@@ -393,6 +421,22 @@ async function screenshot(name) {
   window.setSize(390,844);await evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);assert.equal(await get('document.body.scrollWidth <= innerWidth'),true);
   await screenshot('local-services-mobile.png');
   checks.push('shared local services request explicit authorization, default to H2I, link ports and reflect actual task state without desktop/mobile overflow');
+  window.setSize(1224,1000);
+  await until(async()=>(await checkpoint()).view==='overview','Service-page navigation checkpoint not settled');
+  await evaluate(`{
+    const originalFetch=window.fetch.bind(window);let loseOne=true;
+    window.fetch=async(...args)=>{const response=await originalFetch(...args);if(loseOne&&args[0]==='/api/setup'&&args[1]?.method==='PUT'){loseOne=false;window.fixtureCheckpointLost=true;throw new TypeError('fixture checkpoint response lost');}return response;};
+    document.querySelector('[data-view="advanced"]').click();
+  }`);
+  await until(()=>get(`window.fixtureCheckpointLost===true`),'Checkpoint response was not dropped');
+  assert.equal((await checkpoint()).view,'advanced');
+  await until(()=>get(`document.getElementById('setup-save-error').hidden`),'Polling did not acknowledge committed checkpoint after lost response');
+  assert.equal(serviceWrites,1);assert.equal(serviceState.revision,serviceState.appliedRevision);
+  await evaluate(`document.querySelector('[data-view="services"]').click()`);
+  await until(async()=>(await checkpoint()).view==='overview','Navigation retry used a stale checkpoint revision');
+  assert.equal(await get(`document.getElementById('setup-save-error').hidden`),true);
+  await screenshot('setup-save-recovered.png');
+  checks.push('lost checkpoint response reconciles from polling without replaying service rules or stale-revision conflict');
   window.setSize(1224,1000);await evaluate(`document.querySelector('[data-view="advanced"]').click()`);await click('load-admin-account');
   await until(()=>get(`document.getElementById('local-admin-account').textContent==='fixture-installed-admin'`),'Installed admin account not loaded');
   assert.equal(serviceAuthorizations,1);assert.equal(await get(`document.getElementById('local-admin-entry').href`),new URL('/admin/',servicesSaved.profile.access.publicBaseUrl).href);

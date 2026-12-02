@@ -15,6 +15,15 @@ const requestError = (status, message) => new RuntimeRequestError(status, messag
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const localOs = { win32: 'windows', darwin: 'macos', linux: 'linux' }[process.platform];
 const samePath = (left, right) => process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+function inspectionFailure(error) {
+  if (['EACCES', 'EPERM'].includes(error?.code)) return { code: 'authorization-required',
+    message: '需要管理员授权才能核对受保护的服务状态。当前状态未知，不代表服务已停止。' };
+  if (['RUNTIME_CONFIG_INVALID', 'RUNTIME_OWNER_INVALID'].includes(error?.code) || error?.status === 409) return { code: 'ownership-mismatch',
+    message: '已准备服务的配置或所有权不匹配，请核对本机受保护运行目录。' };
+  if (error instanceof SyntaxError || error?.code === 'ENOENT') return { code: 'runtime-state-invalid',
+    message: '已准备服务的配置或状态记录缺失或无效，请核对本机受保护运行目录。' };
+  return { code: 'inspection-failed', message: '无法完成服务状态检查，请核对本机受保护运行目录与 Windows 服务状态。' };
+}
 const serviceProgressTitles = {
   'checking-target': '检查 Windows 服务目录', 'checking-permissions': '核验服务目录权限', 'verifying-code': '校验已准备的程序文件',
   reused: '沿用已核验的服务程序', copying: '复制已校验程序', permissions: '配置服务专属权限',
@@ -214,6 +223,7 @@ export class RuntimeController {
   async snapshot(saved) {
     saved ??= await this.state.profile();
     let phase = this.#phase || 'unprepared', prepared = false, matches = false, stopped = false, serviceRecord = false, service = null;
+    let inspection = null;
     let networkHealth = {status:'unknown',checkedAt:null,message:'等待后台服务检查访问链路。'};
     if (this.#available && this.#reference) {
       try {
@@ -226,7 +236,8 @@ export class RuntimeController {
           }else networkHealth={status:'unknown',checkedAt:null,message:'访问链路检查已过期，请检查后台服务是否运行。'};
         }catch{/* Missing evidence is unknown, never healthy. */}
         serviceRecord = Boolean(config.serviceInstall);
-        if (serviceRecord) try { service = await (await this.#services()).inspectInstalledWindowsService(this.#reference.configFile); } catch { service = { installed: null, owned: false, state: 'Unknown', ready: false }; }
+        if (serviceRecord) try { service = await (await this.#services()).inspectInstalledWindowsService(this.#reference.configFile); }
+        catch (error) { inspection = inspectionFailure(error); service = { installed: null, owned: false, state: 'Unknown', ready: false }; }
         matches = Boolean(saved.profile && createPlan(saved.profile).profileDigest === this.#reference.profileDigest);
         if (!this.#active && !this.#handle && (!this.#phase || serviceRecord)) {
           let recorded;
@@ -234,7 +245,10 @@ export class RuntimeController {
           phase = !recorded ? 'prepared' : recorded.state === 'stopped' ? 'stopped' : recorded.state === 'failed' ? 'failed' : 'unknown';
           if (serviceRecord) phase = service.ready ? 'service-ready' : service.installed && service.state === 'Stopped' ? 'service-stopped' : 'unknown';
         }
-      } catch { phase = 'unknown'; this.#lastError = '无法确认已准备服务的所有权或状态，请核对本机受保护运行目录。'; }
+      } catch (error) {
+        phase = 'unknown'; inspection = inspectionFailure(error);
+        service = { installed: null, owned: false, state: 'Unknown', ready: false };
+      }
     }
     const eligible = saved.profile?.internal.os === localOs && saved.profile?.internal.runtime === 'native' && saved.profile?.access.tls.mode === 'private-ca';
     const available = this.#available && !this.#closing && !this.runner.taskError;
@@ -246,17 +260,18 @@ export class RuntimeController {
       : !prepared || !matches ? '请先准备与已保存配置一致的本机服务。'
       : !stopped ? '请先停止本机服务并确认停止完成，再部署站点网络。' : null;
     return {
-      capabilities: { available: this.#available, prepare: available && eligible && !busy && !this.#handle && !serviceRecord,
+      capabilities: { available: this.#available, prepare: available && eligible && !busy && !this.#handle && !serviceRecord && !inspection,
         start: available && prepared && matches && !busy && !this.#handle && (!serviceRecord || (service?.installed && service.state === 'Stopped')),
         stop: available && prepared && !busy && (Boolean(this.#handle) || service?.installed && service.state !== 'Stopped' || ['unknown', 'failed'].includes(phase)),
         localOnly: !service?.installed, systemServiceInstallation: this.#serviceAvailable, siteOpenvpn: this.#openvpnAvailable, h2i: false, reason },
       status: { phase: this.#available ? phase : 'unavailable', prepared, busy, activeAction: this.#active?.action ?? null,
         managedHere: Boolean(this.#handle), profileMatches: matches, profileRevision: this.#reference?.profileRevision ?? null,
         deploymentId: this.#reference?.deploymentId ?? null, profileDigest: this.#reference?.profileDigest ?? null,
-        localOnly: !service?.installed, h2iReady: false, systemServiceInstalled: Boolean(service?.installed), error: this.#lastError },
-      service: { capabilities: { available: this.#serviceAvailable, install: available && this.#serviceAvailable && eligible && prepared && matches && !busy && !service?.installed,
+        localOnly: !service?.installed, h2iReady: false, systemServiceInstalled: service?.installed === null ? null : Boolean(service?.installed),
+        inspectionCode: inspection?.code ?? null, error: inspection?.message ?? this.#lastError },
+      service: { capabilities: { available: this.#serviceAvailable, install: available && this.#serviceAvailable && eligible && prepared && matches && !busy && !service?.installed && !inspection,
           reason: !this.#serviceAvailable ? this.dependencies.developmentMode==='source' ? '源码开发模式不注册系统服务。完整安装验证请运行 npm run dev:bundle，生成当前源码快照。' : '系统服务安装需要带完整性清单的 Windows 分发包；开发目录不能注册。' : null },
-        status: { installed: service?.installed ?? false, ready: service?.ready ?? false, state: service?.state ?? 'NotInstalled', runsWithoutGui: Boolean(service?.installed && service?.owned) } },
+        status: { installed: service?.installed === null ? null : Boolean(service?.installed), ready: service?.ready ?? false, state: service?.state ?? 'NotInstalled', runsWithoutGui: Boolean(service?.installed && service?.owned) } },
       gatewayUpgrade: { available: available && this.#serviceAvailable && Boolean(this.#reference) && !busy && !this.#handle && (serviceRecord || phase === 'unknown'),
         reason: !this.#serviceAvailable ? '组件更新需要可校验的完整 Windows 运行包。' : !this.#reference ? '请先完成本机后台安装。' : this.#handle ? '请先停止临时运行服务。' : !serviceRecord && phase !== 'unknown' ? '请先完成系统服务安装。' : null },
       network: {

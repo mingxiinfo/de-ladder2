@@ -19,6 +19,7 @@ const runtimeNames = { unprepared: '尚未准备', prepared: '已准备', ready:
 let state = null, profileBase = null, savedSignature = null, revision = 0, step = 0, setupStep = 0, view = 'setup';
 let connected = false, initialized = false, submitting = false, refreshing = null, lastTasks = '', hostKey = null, previousHost = '';
 let setupRevision = 0, setupSignature = '', setupQueue = Promise.resolve(), setupTimer, setupSaving = false, setupConflict = false, setupFailed = false, restoring = false;
+let setupAttempt = null;
 let credentialChoice, elevating = false;
 let localServices = null, localServicesLoading = false, localServicesProfile = null, adminInfo = null, adminLoading = false, adminResetting = false, gatewayUpgrading = false;
 let diagnostics = null, diagnosticsLoading = false, diagnosticsExporting = false, diagnosticsAuthorizing = false, diagnosticsTab = 'installation', diagnosticsLoadedAt = 0;
@@ -46,7 +47,10 @@ function taskBusy() { return Boolean(state?.installation?.status?.busy || state?
 function busy() { return submitting || taskBusy() || adminLoading || adminResetting || localServicesLoading || gatewayUpgrading; }
 function isSaved() { return savedSignature !== null && savedSignature === JSON.stringify(readProfile()); }
 function prepared() { return isSaved() && Boolean(state?.runtime?.status?.prepared && state?.runtime?.status?.profileMatches); }
-function serviceReady() { return prepared() && Boolean(state?.runtime?.service?.status?.ready || state?.runtime?.status?.phase === 'ready'); }
+function savedRuntimePrepared() { return Boolean(state?.profile && state?.runtime?.status?.prepared && state?.runtime?.status?.profileMatches); }
+function serviceReady() { return savedRuntimePrepared() && Boolean(state?.runtime?.service?.status?.ready || state?.runtime?.status?.phase === 'ready'); }
+function runtimeInspectionRequired() { return hasRuntimeReference() && state?.runtime?.status?.inspectionCode === 'authorization-required' && elevationStatus()?.available && !elevationStatus()?.elevated; }
+function completedServiceStopped() { return workflow()?.phase === 'completed' && state?.runtime?.service?.status?.installed === true && state.runtime.service.status.state === 'Stopped'; }
 function configurationLock() {
   const runtime = state?.runtime;
   if (runtime?.service?.status?.installed || runtime?.status?.systemServiceInstalled) return '后台服务已接管配置。本版本暂不支持已部署配置的在线变更，当前可查看和导出设置。';
@@ -66,7 +70,7 @@ function sshCredentials() {
 }
 function elevationStatus() { return state?.elevation || state?.runtime?.elevation; }
 function elevationPrompt(purpose = 'installation') {
-  const action = purpose === 'logs' ? '读取受保护的运行日志' : purpose === 'administration' ? '管理本机账号和服务端口' : purpose === 'upgrade' ? '更新本机与公网网关组件' : '配置后台服务和网络隧道';
+  const action = purpose === 'logs' ? '读取受保护的运行日志' : purpose === 'inspection' ? '核对已安装服务的运行状态' : purpose === 'administration' ? '管理本机账号和服务端口' : purpose === 'upgrade' ? '更新本机与公网网关组件' : '配置后台服务和网络隧道';
   const authorization = elevationStatus()?.authorization;
   const development = state?.instance?.kind === 'source' || ['source', 'bundle'].includes(state?.instance?.developmentMode);
   let program = '';
@@ -85,13 +89,16 @@ function elevationPrompt(purpose = 'installation') {
 async function ensureElevation({ purpose = 'installation' } = {}) {
   const elevation = elevationStatus();
   if (!elevation?.available || elevation.elevated) return;
-  elevating = true; notice(elevationPrompt(purpose)); update();
+  elevating = true; clearTimeout(setupTimer); notice(elevationPrompt(purpose)); update();
   try {
+    // Drain the checkpoint before a possibly long UAC request owns the server's
+    // mutation queue. No autosave may queue behind that authorization request.
+    await flushSetup();
     await api('/api/elevation', 'POST', { expectedRevision: revision }, { timeoutMs: 120_000 });
     await refresh();
     if (!elevationStatus()?.elevated) throw new Error(elevationStatus()?.reason || '尚未获得安装权限，请重试。');
     notice();
-  } finally { elevating = false; update(); }
+  } finally { elevating = false; scheduleSetup(); update(); }
 }
 async function saveSshCredential() {
   if (!state?.sshCredential) return;
@@ -252,13 +259,39 @@ function setupValues() {
   return { profileRevision: revision, step: setupStep, view: view === 'services' ? 'overview' : view, auth: $('#ssh-auth').value,
     adminAccount: $('#admin-account').value.trim(), rememberSshPassword: credentialChoice !== false, draft: configurationLock() && state?.profile ? state.setup?.draft ?? null : isSaved() ? null : readProfile() };
 }
+function checkpointValues(saved) {
+  return { profileRevision: saved.profileRevision, step: saved.step, view: saved.view, auth: saved.auth, adminAccount: saved.adminAccount, rememberSshPassword: saved.rememberSshPassword !== false, draft: saved.draft };
+}
 function acceptSetup(saved, values) {
   setupRevision = saved.revision; if (state) state.setup = saved;
-  setupSignature = JSON.stringify(values ?? { profileRevision: saved.profileRevision, step: saved.step, view: saved.view, auth: saved.auth, adminAccount: saved.adminAccount, rememberSshPassword: saved.rememberSshPassword !== false, draft: saved.draft });
-  setupFailed = false; $('#setup-save-error').hidden = true;
+  setupSignature = JSON.stringify(values ?? checkpointValues(saved));
+  setupFailed = false; setupConflict = false; $('#setup-save-error').hidden = true;
+}
+function reconcileSetup(saved) {
+  if (!initialized || !saved || saved.profileRevision !== revision || saved.revision < setupRevision) return;
+  const signature = JSON.stringify(checkpointValues(saved));
+  const acknowledgedAttempt = setupAttempt && saved.revision === setupAttempt.expectedRevision + 1 && signature === JSON.stringify(setupAttempt.values);
+  if (signature === JSON.stringify(setupValues()) || acknowledgedAttempt) {
+    acceptSetup(saved); setupAttempt = null; return;
+  }
+  if (saved.revision > setupRevision && !setupSaving) {
+    setupConflict = setupFailed = true;
+    $('#setup-save-detail').textContent = '设置已在其他窗口更新。当前修改仍保留在页面中，请核对后重新载入。';
+    $('#setup-save-error').hidden = false; $('#retry-setup-save').hidden = true;
+  } else if (saved.revision === setupRevision && setupConflict && signature === setupSignature) {
+    // A busy operation can also return 409. An unchanged checkpoint proves
+    // that this was not another editor overwriting the wizard.
+    setupConflict = false; $('#retry-setup-save').hidden = false;
+    $('#setup-save-detail').textContent = setupFailureMessage(setupValues());
+  }
+}
+function setupFailureMessage(values) {
+  let previousDraft; try { previousDraft = JSON.parse(setupSignature).draft; } catch { /* No acknowledged checkpoint yet. */ }
+  return values.draft && JSON.stringify(values.draft) !== JSON.stringify(previousDraft) ? '配置草稿尚未保存到本机，请重试后再关闭窗口。'
+    : '页面位置与向导偏好暂未保存。已保存的部署配置和服务规则不受影响，请重试。';
 }
 function scheduleSetup() {
-  if (!initialized || restoring || submitting || setupConflict || !connected || taskBusy()) return;
+  if (!initialized || restoring || submitting || elevating || setupConflict || !connected || taskBusy()) return;
   clearTimeout(setupTimer);
   if (JSON.stringify(setupValues()) === setupSignature) return;
   setupTimer = setTimeout(() => { void flushSetup().catch(() => {}); }, 450);
@@ -271,14 +304,16 @@ function flushSetup({ force = false } = {}) {
   const operation = setupQueue.then(async () => {
     if (setupConflict) throw new Error('向导已在其他窗口修改，请重新载入后继续。');
     if (!force && JSON.stringify(values) === setupSignature) return;
-    setupSaving = true; update();
+    const attempt = { values, expectedRevision: setupRevision };
+    setupSaving = true; setupAttempt = attempt; update();
     try {
       const { profileRevision, ...content } = values;
       const saved = await api('/api/setup', 'PUT', { ...content, expectedRevision: setupRevision, expectedProfileRevision: profileRevision });
-      acceptSetup(saved, values);
+      acceptSetup(saved, values); setupAttempt = null;
     } catch (error) {
+      if (setupRevision > attempt.expectedRevision && setupSignature === JSON.stringify(values)) return;
       setupFailed = true; setupConflict = error.status === 409;
-      $('#setup-save-detail').textContent = setupConflict ? '设置已在其他窗口更新。请重新载入后继续。' : '草稿尚未保存到本机，请重试后再关闭窗口。';
+      $('#setup-save-detail').textContent = setupConflict ? '保存尚未确认，正在核对是否由其他窗口更新。当前修改仍保留在页面中。' : setupFailureMessage(values);
       $('#setup-save-error').hidden = false; $('#retry-setup-save').hidden = setupConflict;
       throw error;
     } finally { setupSaving = false; update(); }
@@ -472,7 +507,7 @@ function update() {
   if (!profileBase) return;
   renderFormState();
   const profile = readProfile(), install = workflow(), phase = install?.phase || 'idle', locked = busy() || !connected || Boolean(state?.taskError);
-  const runtime = state?.runtime, ready = serviceReady(), settingsLock = configurationLock();
+  const runtime = state?.runtime, ready = serviceReady(), settingsLock = configurationLock(), inspectionRequired = runtimeInspectionRequired(), serviceStopped = completedServiceStopped();
   $('#load-local-services').disabled = locked || localServicesLoading || !hasRuntimeReference();
   $('#load-local-services').textContent = localServicesLoading ? '正在连接…' : elevationStatus()?.available && !elevationStatus()?.elevated ? '授权并打开服务管理' : '打开服务管理';
   if (!hasRuntimeReference()) $('#local-services-status').textContent = '请先准备并启动本机服务，再管理转发端口。';
@@ -486,7 +521,7 @@ function update() {
   const upgradeTask = state?.tasks?.find(task => task.kind === 'runtime' && task.scope === 'upgrade-gateway' && task.profileDigest === runtime?.status?.profileDigest);
   $('#gateway-upgrade').disabled = locked || !upgrade?.available;
   $('#gateway-upgrade-status').textContent = gatewayUpgrading ? '正在提交组件更新…' : upgradeTask && ['queued', 'running'].includes(upgradeTask.status) ? '组件正在更新，实际进度见下方日志与诊断。' : upgradeTask?.status === 'failed' ? upgradeTask.error : upgradeTask?.status === 'completed' ? '网关组件已完成更新。' : upgrade?.reason || (upgrade?.available ? '更新会短暂重启 QP Tunnel 后台服务，不会停止业务进程。' : '当前安装尚不支持此更新入口。');
-  $('#draft-status').textContent = setupFailed ? '草稿未保存' : setupSaving ? '正在保存草稿…' : isSaved() ? '配置已保存' : JSON.stringify(setupValues()) === setupSignature ? '草稿已保存' : '等待保存草稿';
+  $('#draft-status').textContent = setupFailed ? setupValues().draft ? '草稿未保存' : '向导偏好未保存' : setupSaving ? '正在保存草稿…' : isSaved() ? '配置已保存' : JSON.stringify(setupValues()) === setupSignature ? '草稿已保存' : '等待保存草稿';
   const hasHistory = Boolean(state?.profile || state?.setup?.draft?.domestic?.ssh.host || workflow()?.taskId);
   $('#setup-history').hidden = !hasHistory || view === 'services';
   $('#setup-history-label').textContent = taskBusy() ? '安装正在进行' : state?.runtime?.service?.status?.installed ? '已有安装记录' : ['failed', 'blocked', 'interrupted'].includes(phase) ? '上次安装尚未完成' : '已保留设置和进度';
@@ -512,7 +547,7 @@ function update() {
   $('#install-protocol').textContent = profile.network.site?.driver === 'openvpn' ? 'OpenVPN' : 'WireGuard';
   const stages = install?.stages?.length ? install.stages : ['检查本机', '连接公网服务器', '准备本机服务', '部署站点网络', '启动后台服务'].map((title, index) => ({ id: String(index), title, status: 'pending' }));
   const current = stages.find(stage => stage.status === 'running');
-  $('#install-status').textContent = current?.title || (phase === 'completed' && !ready ? '安装已完成，服务未就绪' : phaseNames[phase]) || '状态待确认';
+  $('#install-status').textContent = current?.title || (phase === 'completed' && !ready ? inspectionRequired ? '安装已完成，待授权核对状态' : serviceStopped ? '安装已完成，服务已停止' : '安装已完成，状态待核对' : phaseNames[phase]) || '状态待确认';
   $('.installation-status').dataset.state = phase;
   const statusIcon = $('#install-status-icon');
   const iconState = ['running', 'queued'].includes(phase) ? 'running' : phase === 'completed' && ready ? 'complete' : ['failed', 'blocked', 'interrupted'].includes(phase) || phase === 'completed' && !ready ? 'warning' : 'ready';
@@ -525,7 +560,7 @@ function update() {
     if (iconState === 'running') { const base = document.createElementNS('http://www.w3.org/2000/svg', 'path'); base.setAttribute('d', 'M5 15v5h14v-5'); svg.append(base); }
     statusIcon.replaceChildren(svg);
   }
-  $('#install-detail').textContent = phase === 'completed' ? ready ? '后台服务已启动。' : runtime?.service?.status?.state === 'Stopped' ? '后台服务已停止。继续安装将检查并启动服务。' : '上次安装记录已完成，当前服务状态需要核对。' : phase === 'interrupted' ? '上次安装已停止，请核对结果后重试。' : phase === 'running' || phase === 'queued' ? '进度会自动更新。' : phase === 'idle' ? '安装公网入口、隧道和本机后台服务。' : '处理下方问题后可以重试。';
+  $('#install-detail').textContent = phase === 'completed' ? ready ? '后台服务已启动。' : inspectionRequired ? '当前窗口没有读取受保护运行状态的权限。授权仅核对已有服务，不会重新安装。' : serviceStopped ? '后台服务已停止，可以启动已有服务。' : '安装记录已完成，目前无法确认服务状态。请刷新状态或查看运行日志。' : phase === 'interrupted' ? '上次安装已停止，请核对结果后重试。' : phase === 'running' || phase === 'queued' ? '进度会自动更新。' : phase === 'idle' ? '安装公网入口、隧道和本机后台服务。' : '处理下方问题后可以重试。';
   const stageList = $('#install-stages'); stageList.replaceChildren();
   for (const [index, stage] of stages.entries()) {
     const row = node('li'); row.dataset.status = stage.status;
@@ -536,15 +571,15 @@ function update() {
     row.append(text); stageList.append(row);
   }
   $('#install-progress').value = stages.length ? Math.round(stages.filter(stage => ['completed', 'skipped'].includes(stage.status)).length / stages.length * 100) : 0;
-  const error = install?.error || (phase === 'idle' ? state?.installation?.capabilities?.reason : '') || '';
+  const error = install?.error || (phase === 'completed' && !ready && runtime?.status?.inspectionCode !== 'authorization-required' ? runtime?.status?.error : '') || (phase === 'idle' ? state?.installation?.capabilities?.reason : '') || '';
   $('#install-error').textContent = error; $('#install-error').hidden = !error;
   const checks = stages.flatMap(stage => stage.checks || []).filter(check => check.status === 'blocked' || check.status === 'warning' && check.id === 'privilege');
   $('#install-checks').replaceChildren(...checks.map(check => { const line = node('p', 'check-result', check.message || check.id); line.dataset.status = check.status; return line; }));
   const started = Date.parse(install?.startedAt || ''), end = install?.busy ? Date.now() : Date.parse(install?.updatedAt || '');
   const seconds = Number.isFinite(started) && Number.isFinite(end) ? Math.max(0, Math.floor((end - started) / 1000)) : null;
   $('#elapsed').textContent = seconds === null ? '' : '已用时 ' + Math.floor(seconds / 60) + ' 分 ' + seconds % 60 + ' 秒';
-  $('#install-button').textContent = elevating || elevationStatus()?.requesting ? '等待授权并启动组件…' : install?.busy || submitting ? '安装中…' : phase === 'completed' ? '继续安装' : ['failed', 'blocked', 'interrupted'].includes(phase) ? '重试安装' : elevationStatus()?.available && !elevationStatus().elevated ? '授权并安装' : '开始安装';
-  $('#install-button').disabled = locked || !isSaved() || !state?.installation?.capabilities?.start;
+  $('#install-button').textContent = elevating || elevationStatus()?.requesting ? '等待授权并启动组件…' : install?.busy || submitting ? phase === 'completed' ? '正在核对…' : '安装中…' : phase === 'completed' ? inspectionRequired ? '授权核对状态' : serviceStopped ? '启动后台服务' : '刷新状态' : ['failed', 'blocked', 'interrupted'].includes(phase) ? '重试安装' : elevationStatus()?.available && !elevationStatus().elevated ? '授权并安装' : '开始安装';
+  $('#install-button').disabled = locked || (phase === 'completed' ? serviceStopped && !runtime?.capabilities?.start : !isSaved() || !state?.installation?.capabilities?.start);
   $('#install-button').hidden = phase === 'completed' && ready;
   $('#connect-step-button').hidden = !ready; $('#connect-step-button').disabled = !connected;
   $('#install-permission').hidden = phase !== 'idle' || !elevationStatus()?.available || elevationStatus().elevated;
@@ -555,8 +590,8 @@ function update() {
   $('#runtime-stop').disabled = locked || !runtime?.capabilities?.stop;
   $('#runtime-status').textContent = runtimeNames[runtime?.status?.phase] || runtime?.capabilities?.reason || '状态待确认';
   // Overview always describes the saved deployment, never an unsaved settings draft.
-  const deployed = state?.profile, actualPrepared = Boolean(runtime?.status?.prepared && runtime?.status?.profileMatches);
-  const actualReady = actualPrepared && Boolean(runtime?.service?.status?.ready || runtime?.status?.phase === 'ready');
+  const deployed = state?.profile, actualPrepared = savedRuntimePrepared();
+  const actualReady = ready;
   const actualNetwork = actualPrepared && runtime?.network?.status?.phase === 'completed';
   $('#overview-empty').hidden = Boolean(deployed); $('#overview-content').hidden = !deployed;
   renderOverviewConnections();
@@ -569,7 +604,7 @@ function update() {
   $('#network-status').dataset.health = connected ? health?.status || '' : 'unknown';
   $('#network-status').dataset.ready = String(connected && health?.status === 'healthy');
   $('#connection-readiness').className = 'notice' + (connected && health?.status === 'failed' ? ' notice--error' : '');
-  $('#connection-readiness').textContent = !connected ? '控制台连接中断，暂时无法确认服务状态。' : health?.status === 'failed' ? health.message || '站点隧道异常，请查看安装状态。' : health?.status === 'unknown' ? health.message || '站点隧道状态待确认。' : !actualNetwork ? '站点网络尚未完成，外部客户端暂时不能连接。' : !actualReady ? '后台服务尚未就绪。' : '请在外部网络验证登录和内网访问。';
+  $('#connection-readiness').textContent = !connected ? '控制台连接中断，暂时无法确认服务状态。' : inspectionRequired ? '请在安装页面授权核对已有服务的运行状态。' : health?.status === 'failed' ? health.message || '站点隧道异常，请查看安装状态。' : health?.status === 'unknown' ? health.message || '站点隧道状态待确认。' : !actualNetwork ? '站点网络尚未完成，外部客户端暂时不能连接。' : !actualReady ? '后台服务尚未就绪。' : '请在外部网络验证登录和内网访问。';
   $('#client-profile').disabled = locked || !actualPrepared;
   selects.refresh();
 }
@@ -591,21 +626,22 @@ function renderTasks() {
 async function refresh() {
   if (refreshing) return refreshing;
   refreshing = (async () => {
-    const oldPhase = workflow()?.phase; state = await api('/api/state'); setConnected(true); showInstance(state.instance);
+    const oldPhase = workflow()?.phase, wasReady = serviceReady(); state = await api('/api/state'); setConnected(true); showInstance(state.instance);
     if (initialized && configurationLock() && state.profile && (!isSaved() || revision !== state.revision)) {
       restoring = true;
       revision = state.revision; savedSignature = JSON.stringify(state.profile); fillProfile(state.profile, { preserveAuth: true });
       if (state.profile.domestic.ssh.identityFile) $('#ssh-auth').value = 'key';
       restoring = false;
     }
+    reconcileSetup(state.setup);
     $('#task-error').textContent = state.taskError || ''; $('#task-error').hidden = !state.taskError;
     if (state.installation?.status?.taskId) {
       const pending = readPending();
       if (pending && state.tasks?.some(task => task.requestId === pending.requestId)) storage.remove(installKey);
     }
     update(); renderTasks(); updateDiagnosticActions();
-    if (initialized && view === 'setup' && step === 1 && oldPhase !== 'completed' && workflow()?.phase === 'completed' && serviceReady()) setView('overview');
-    if (initialized && !setupFailed && !configurationLock()) scheduleSetup();
+    if (initialized && view === 'setup' && step === 1 && (oldPhase !== 'completed' || !wasReady) && workflow()?.phase === 'completed' && serviceReady()) setView('overview');
+    if (initialized && !setupFailed) scheduleSetup();
     return state;
   })();
   try { return await refreshing; } finally { refreshing = null; }
@@ -663,7 +699,16 @@ $('#trust-host').addEventListener('click', async () => {
   } catch (error) { showError(error); } finally { submitting = false; update(); }
 });
 $('#install-button').addEventListener('click', async () => {
-  if (busy() || !connected || !isSaved()) return;
+  if (busy() || !connected) return;
+  if (workflow()?.phase === 'completed') {
+    if (completedServiceStopped()) { $('#runtime-start').click(); return; }
+    submitting = true; notice(); update();
+    try { if (runtimeInspectionRequired()) await ensureElevation({ purpose: 'inspection' }); else await refresh(); }
+    catch (error) { showError(error); }
+    finally { submitting = false; update(); }
+    return;
+  }
+  if (!isSaved()) return;
   const runtimeStatus = state?.runtime?.status, elevation = elevationStatus();
   const recoverPrepared = runtimeStatus?.phase === 'unknown' && runtimeStatus.profileRevision === revision
     && runtimeStatus.deploymentId === state?.profile?.deploymentId && elevation?.available && !elevation.elevated;
