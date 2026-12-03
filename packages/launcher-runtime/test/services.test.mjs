@@ -8,9 +8,10 @@ import { request } from 'node:https';
 import { createServer,createConnection } from 'node:net';
 import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
+import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ensurePki } from '../src/pki.mjs';
-import { ServiceGateway } from '../src/service-gateway.mjs';
+import { ServiceGateway,gatewayBindFailure } from '../src/service-gateway.mjs';
 import { validateServiceRules,serviceGeneration } from '../src/service-rules.mjs';
 import { createServiceManager } from '../src/service-manager.mjs';
 import { isNativeConsoleRequest } from '../src/native-services-api.mjs';
@@ -21,6 +22,19 @@ const rule=(port=48081)=>({id:'sample',name:'本机应用',protocol:'http',upstr
 async function listen(server,host='127.0.0.1'){await new Promise(resolve=>server.listen(0,host,resolve));return server.address().port;}
 async function freePort(host='127.0.0.2'){const server=createServer(),port=await listen(server,host);await new Promise(resolve=>server.close(resolve));return port;}
 async function freeUdpPort(){const socket=createSocket('udp4');socket.bind(0,'127.0.0.2');await once(socket,'listening');const port=socket.address().port;await new Promise(resolve=>socket.close(resolve));return port;}
+async function businessProcess(t,host){
+ const script=`const http=require('node:http');const server=http.createServer((req,res)=>{if(req.socket.remoteAddress!=='127.0.0.1'){res.writeHead(403).end();return;}res.end('fixture-business');});server.listen(0,process.argv[1],()=>process.stdout.write(String(server.address().port)+'\\n'));process.stdin.resume();process.stdin.once('end',()=>{server.close();server.closeAllConnections();});`;
+ const child=spawn(process.execPath,['-e',script,host],{stdio:['pipe','pipe','pipe'],windowsHide:true});
+ const closed=new Promise(resolve=>child.once('close',resolve));
+ t.after(async()=>{child.stdin.end();const timer=setTimeout(()=>child.kill(),3000);try{await closed;}finally{clearTimeout(timer);}});
+ const port=await new Promise((resolve,reject)=>{
+  let output='';const timer=setTimeout(()=>reject(new Error('Business fixture did not start')),10000);
+  const finish=(error,value)=>{clearTimeout(timer);child.stdout.removeListener('data',data);error?reject(error):resolve(value);};
+  const data=chunk=>{output+=chunk;if(output.includes('\n')){const value=Number(output.trim());finish(Number.isInteger(value)&&value>0&&value<=65535?null:new Error('Invalid fixture port'),value);}};
+  child.stdout.on('data',data);child.once('error',()=>finish(new Error('Business fixture could not start')));child.once('exit',()=>finish(new Error('Business fixture exited')));
+ });
+ return {port,child};
+}
 
 test('rules reserve control/database ports and reject raw commands, remote upstreams and collisions',()=>{
  const p=profile();assert.equal(validateServiceRules(p,[rule()])[0].domesticPort,48081);
@@ -37,7 +51,7 @@ test('HTTPS gateway streams, strips privileged headers, rejects unauthorised pee
  const get=()=>new Promise((resolve,reject)=>{const req=request({hostname:'127.0.0.2',localAddress:'127.0.0.1',port:mapping.internalPort,agent:false,ca:tls.ca,headers:{'x-mx-ops-token':'never-forward'}},res=>{let value='';res.on('data',c=>value+=c);res.on('end',()=>resolve(value));});req.on('error',reject);req.end();});
  assert.equal(await get(),'business unchanged');
  const occupied=createServer();const busy=await listen(occupied,'127.0.0.2');t.after(()=>new Promise(resolve=>occupied.close(resolve)));
- await assert.rejects(gateway.apply([{...mapping,internalPort:busy}]),/端口/);assert.equal(await get(),'business unchanged');
+ await assert.rejects(gateway.apply([{...mapping,internalPort:busy}]),error=>['SERVICE_BIND_EADDRINUSE','SERVICE_BIND_EACCES'].includes(error.code));assert.equal(await get(),'business unchanged');
  peers.clear();await assert.rejects(get());assert.equal(upstream.listening,true);
 });
 test('TCP and UDP gateway enforce live leases and disabling only removes gateway sockets',async t=>{
@@ -52,16 +66,56 @@ test('TCP and UDP gateway enforce live leases and disabling only removes gateway
  await gateway.apply([{...udpRule,enabled:false}]);assert.equal(gateway.status().listeners.length,0);assert.ok(udp.address().port);
 });
 
+test('bind errors distinguish occupied ports, system restrictions and absent tunnel addresses without raw error text',()=>{
+ const mapping={...rule(3001),upstream:{host:'127.0.0.1',port:3001,scheme:'http'}};
+ for(const code of ['EADDRINUSE','EACCES','EADDRNOTAVAIL']) {
+  const error=gatewayBindFailure(code,mapping);assert.equal(error.code,'SERVICE_BIND_'+code);
+  if(code==='EADDRNOTAVAIL'){assert.match(error.message,/隧道地址尚未就绪/);assert.doesNotMatch(error.message,/已被占用/);}
+  else {assert.match(error.message,/只更换 Internal 转发端口/);assert.match(error.message,/目标业务端口和 Domestic 端口可保持不变/);assert.match(error.message,/0\.0\.0\.0/);}
+ }
+ assert.match(gatewayBindFailure('EACCES',mapping).message,/系统保留端口或权限限制/);
+ const unknown=gatewayBindFailure('private-error-with-command-or-secret',mapping);
+ assert.equal(unknown.code,'GATEWAY_LISTENER_FAILED');assert.doesNotMatch(unknown.message,/private|command|secret|已被占用/);
+});
+
+for(const businessHost of ['0.0.0.0','127.0.0.1'])test(`HTTP business bound to ${businessHost} preserves its listener and supports an appropriate Internal port`,async t=>{
+ const directory=await mkdtemp(join(tmpdir(),'qp-gateway-binding-'));t.after(()=>rm(directory,{recursive:true,force:true}));
+ const material=await ensurePki(directory,'gateway-binding-test',['127.0.0.2']);
+ const tls=Object.fromEntries(await Promise.all([['ca',material.caFile],['cert',material.certFile],['key',material.keyFile]].map(async([key,file])=>[key,await readFile(file)])));
+ const {port:businessPort,child:upstream}=await businessProcess(t,businessHost);
+ const gateway=new ServiceGateway(profile(),tls);t.after(()=>gateway.close());
+ const mapping={...rule(businessPort),access:'public',upstream:{host:'127.0.0.1',port:businessPort,scheme:'http'}};
+ const get=port=>new Promise((resolve,reject)=>{const req=request({hostname:'127.0.0.2',localAddress:'127.0.0.3',port,agent:false,ca:tls.ca},res=>{let text='';res.on('data',chunk=>text+=chunk);res.on('end',()=>resolve(text));});req.once('error',reject);req.end();});
+ let applied=mapping;
+ if(businessHost==='0.0.0.0') {
+  let bindFailure;
+  try{await gateway.apply([mapping]);}catch(error){bindFailure=error;}
+  // Windows can allow a specific loopback listener beside a wildcard listener;
+  // that does not establish that the real tunnel adapter permits the same bind.
+  if(bindFailure){
+   assert.ok(['SERVICE_BIND_EADDRINUSE','SERVICE_BIND_EACCES'].includes(bindFailure.code));assert.match(bindFailure.message,/只更换 Internal 转发端口/);
+   assert.deepEqual(gateway.status().listeners,[]);
+  }else{assert.equal(await get(businessPort),'fixture-business');}
+  assert.equal(upstream.exitCode,null);
+  assert.equal(await(await fetch(`http://127.0.0.1:${businessPort}`,{headers:{Connection:'close'}})).text(),'fixture-business');
+  applied={...mapping,internalPort:await freePort()};assert.notEqual(applied.internalPort,businessPort);
+ }
+ await gateway.apply([applied]);
+ assert.equal(gateway.rules[0].domesticPort,businessPort);assert.equal(gateway.rules[0].upstream.port,businessPort);
+ assert.equal(await get(applied.internalPort),'fixture-business');assert.equal(upstream.exitCode,null);
+ assert.equal(gateway.status().listeners[0].port,applied.internalPort);
+});
+
 async function managerFixture(t,mode='normal'){
- const p=profile(),runtime={profile:p};const files=new Map();let remoteRevision=0,remoteGeneration=null,applies=0;
+ const p=profile(),runtime={profile:p};const files=new Map();let remoteRevision=0,remoteGeneration=null,applies=0,gatewayFailure=null;
  const manager=await createServiceManager(runtime,{directory:async()=>'/fixture',read:async path=>structuredClone(files.get(path)||null),write:async(path,value)=>{
-  files.set(path,structuredClone(value));if(path.endsWith('gateway-desired.json'))files.set(join('/fixture','gateway-status.json'),{deploymentId:p.deploymentId,requestId:value.requestId,generation:value.generation,phase:'ready',checkedAt:new Date().toISOString()});
+  files.set(path,structuredClone(value));if(path.endsWith('gateway-desired.json'))files.set(join('/fixture','gateway-status.json'),{deploymentId:p.deploymentId,requestId:value.requestId,generation:value.generation,phase:gatewayFailure?'failed':'ready',...(gatewayFailure?{error:gatewayFailure}:{}),checkedAt:new Date().toISOString()});
  },delay:async()=>{},remote:async(_runtime,request)=>{
   if(request.kind==='services.status')return {status:'status',capability:'services-v1',revision:remoteRevision,generation:remoteGeneration};
   if(request.kind==='services.plan')return {status:'planned'};applies++;
   if(mode==='reject')return {status:'rolled-back'};
   remoteRevision=request.revision;remoteGeneration=request.generation;return {status:mode==='lost-response'?'unknown':'applied'};
- }});t.after(()=>manager.close());return {manager,files,applies:()=>applies};
+ }});t.after(()=>manager.close());return {manager,files,applies:()=>applies,failGateway(error){gatewayFailure=error;}};
 }
 async function finished(manager,id){for(let i=0;i<100;i++){const task=manager.task(id);if(['completed','failed'].includes(task.status))return task;await delay(5);}throw new Error('Task did not settle');}
 test('service manager is idempotent, checks revision, and reconciles a lost Domestic success reply',async t=>{
@@ -75,6 +129,20 @@ test('failed remote apply restores last confirmed local listeners, preserving de
  const {manager,files}=await managerFixture(t,'reject'),input={expectedRevision:0,requestId:'request-failed',services:[rule()]};await manager.put(input);
  assert.equal((await finished(manager,input.requestId)).status,'failed');const status=await manager.get();assert.equal(status.services.length,1);assert.deepEqual(status.appliedServices,[]);
  assert.deepEqual(files.get(join('/fixture','gateway-desired.json')).services,[]);
+});
+
+test('local bind failure stops before Domestic apply and preserves previously applied services and revision',async t=>{
+ const fixture=await managerFixture(t),{manager}=fixture,previous={...rule(),access:'public'};
+ await manager.put({expectedRevision:0,requestId:'request-original',services:[previous]});
+ assert.equal((await finished(manager,'request-original')).status,'completed');assert.equal(fixture.applies(),1);
+ const changed={...previous,internalPort:3001,upstream:{...previous.upstream,port:3001}};
+ const error=gatewayBindFailure('EACCES',changed);fixture.failGateway({code:error.code,message:error.message});
+ await manager.put({expectedRevision:1,requestId:'request-bind-failed',services:[changed]});
+ const failed=await finished(manager,'request-bind-failed'),status=await manager.get();
+ assert.equal(failed.status,'failed');assert.equal(failed.error.code,'SERVICE_BIND_EACCES');assert.match(failed.error.message,/只更换 Internal 转发端口/);
+ assert.equal(fixture.applies(),1);assert.deepEqual(status.appliedServices,[previous]);assert.equal(status.appliedRevision,1);
+ assert.deepEqual(status.services,[changed]);assert.equal(status.revision,2);
+ assert.equal(failed.events.some(event=>event.stage==='domestic'),false);
 });
 test('local maintenance token cannot bypass public BFF authorization by a forwarded request',()=>{
  const runtime={profile:base,secrets:{opsToken:'a'.repeat(40)}},req={socket:{remoteAddress:'127.0.0.1'},headers:{host:'203.0.113.10','x-qp-native-console-key':'a'.repeat(40)}};

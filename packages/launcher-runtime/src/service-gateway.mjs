@@ -16,6 +16,18 @@ function headers(input, { websocket = false } = {}) {
 }
 const publicFailure = (code, message) => Object.assign(new Error(message), { code, status: 422 });
 
+/** Only fixed OS error codes enter public state; never relay the underlying error text. */
+export function gatewayBindFailure(code, rule) {
+  const port = rule.internalPort;
+  const remedy = rule.upstream.port === port
+    ? '目标业务若监听 0.0.0.0 或 ::，会占用隧道地址上的同一端口。请只更换 Internal 转发端口；目标业务端口和 Domestic 端口可保持不变。'
+    : '请选择空闲的 Internal 转发端口；目标业务端口和 Domestic 端口可保持不变。';
+  if (code === 'EADDRINUSE') return publicFailure('SERVICE_BIND_EADDRINUSE', `Internal 转发端口 ${port} 已被占用。${remedy}`);
+  if (code === 'EACCES') return publicFailure('SERVICE_BIND_EACCES', `Internal 转发端口 ${port} 无法绑定，可能被其他监听、系统保留端口或权限限制阻止。${remedy}`);
+  if (code === 'EADDRNOTAVAIL') return publicFailure('SERVICE_BIND_EADDRNOTAVAIL', `Internal 隧道地址尚未就绪，无法监听转发端口 ${port}。请先核对站点隧道和本机地址后重试。`);
+  return publicFailure('GATEWAY_LISTENER_FAILED', `Internal 转发端口 ${port} 监听失败，原因尚未确认，请检查本机运行状态后重试。`);
+}
+
 /** One packaged gateway, bound only to the deployment's tunnel address. */
 export class ServiceGateway {
   constructor(profile, tls, { peers = () => new Set(), now = Date.now, maxConnections = 256, udpIdleMs = 30000, onEvent = () => {} } = {}) {
@@ -60,7 +72,7 @@ export class ServiceGateway {
     }
     try {
       await new Promise((resolve, reject) => {
-        const error = () => { entry.server.removeListener('listening', ready); reject(publicFailure('SERVICE_PORT_CONFLICT', `Internal 端口 ${rule.internalPort} 无法监听，请检查地址、权限或端口占用。`)); };
+        const error = failure => { entry.server.removeListener('listening', ready); reject(gatewayBindFailure(failure?.code, rule)); };
         const ready = () => { entry.server.removeListener('error', error); entry.server.on('error', () => this.event(entry, 'GATEWAY_LISTENER_ERROR')); resolve(); };
         entry.server.once('error', error); entry.server.once('listening', ready);
         if (rule.protocol === 'udp') entry.server.bind(rule.internalPort, this.profile.network.internalAddress);

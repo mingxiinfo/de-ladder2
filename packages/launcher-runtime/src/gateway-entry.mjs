@@ -8,6 +8,7 @@ import { serviceDirectory,readServiceJson,writeServiceJson } from './service-sta
 import { validateServiceRules,serviceGeneration } from './service-rules.mjs';
 
 const runtime=await ownedRuntimeConfig(process.env.MX_NATIVE_RUNTIME_CONFIG),directory=await serviceDirectory(runtime),controller=new AbortController();
+const publicApplyErrors=new Set(['SERVICE_BIND_EADDRINUSE','SERVICE_BIND_EACCES','SERVICE_BIND_EADDRNOTAVAIL','GATEWAY_LISTENER_FAILED','GATEWAY_ROLLBACK_FAILED']);
 let peers=new Set(),peerExpires=0,events=[],activeGeneration=null,attemptedGeneration=null,requestId=null,phase='ready',failure=null;
 const tls={key:await readFile(runtime.pki.keyFile),cert:await readFile(runtime.pki.certFile),ca:await readFile(runtime.pki.caFile)};
 const gateway=new ServiceGateway(runtime.profile,tls,{peers:()=>Date.now()<peerExpires?peers:new Set(),onEvent:event=>{events.push(event);events=events.slice(-50);}});
@@ -29,7 +30,7 @@ try{
     const attempt=generation+':'+desired.requestId;
     if(attempt!==attemptedGeneration){
      attemptedGeneration=attempt;requestId=desired.requestId;phase='applying';failure=null;
-     try{await gateway.apply(rules);activeGeneration=generation;phase='ready';}catch(error){phase='failed';failure={code:['SERVICE_PORT_CONFLICT','GATEWAY_ROLLBACK_FAILED'].includes(error.code)?error.code:'GATEWAY_APPLY_FAILED',message:['SERVICE_PORT_CONFLICT','GATEWAY_ROLLBACK_FAILED'].includes(error.code)?error.message:'网关配置未能应用。'};}
+     try{await gateway.apply(rules);activeGeneration=generation;phase='ready';}catch(error){phase='failed';failure={code:publicApplyErrors.has(error.code)?error.code:'GATEWAY_APPLY_FAILED',message:publicApplyErrors.has(error.code)?error.message:'网关配置未能应用。'};}
     }
    }
   }catch{phase='failed';failure={code:'GATEWAY_STATE_INVALID',message:'网关配置无法读取或校验。'};await gateway.apply([]);activeGeneration=serviceGeneration([]);}

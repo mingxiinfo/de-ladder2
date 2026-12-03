@@ -150,21 +150,24 @@ export function mountServices(root, options = {}) {
   const request = options.request ?? browser.request;
   const sessionProvider = options.session ?? browser?.session ?? { authenticated: true, canManage: true };
   let session = null, editorId = null, editorOpen = false, domesticLinked = true, destroyed = false, timer = null;
+  const expandedFailures = new Set();
   const node = (tag, className, text) => { const element = doc.createElement(tag); if (className) element.className = className; if (text !== undefined) element.textContent = String(text); return element; };
   root.innerHTML = `<section class="sv-app">
     <header class="sv-header"><div><p class="sv-eyebrow">QP TUNNEL / SERVICES</p><h1>服务端口</h1><p class="sv-description">连接 Internal 上已有的服务，统一管理访问范围与转发端口。</p></div><div class="sv-toolbar"><a class="sv-button sv-button-quiet" href="/admin/" data-role="home">管理首页</a><button class="sv-button" type="button" data-action="refresh">刷新</button><button class="sv-button sv-button-primary" type="button" data-action="add">＋ 新增服务</button></div></header>
     <div class="sv-session" data-role="session" hidden><p data-role="session-message"></p><div class="sv-actions"><a class="sv-button sv-button-primary" href="/auth/admin/login" data-role="login">登录管理账号</a><button class="sv-button" type="button" data-action="session">重新检查登录</button></div></div>
     <div class="sv-alert" role="alert" data-role="error" hidden><p data-role="error-message"></p><div class="sv-actions" data-role="conflict-actions" hidden><button class="sv-button" type="button" data-action="discard">放弃草稿并重新加载</button></div></div>
+    <div class="sv-alert" role="alert" data-role="task-failure" hidden><strong data-role="task-failure-title">服务变更未完成</strong><p data-role="task-failure-message"></p><p class="sv-failure-help">请按上述原因处理后再应用；实际生效配置以“已应用版本”和当前生效记录为准。</p></div>
     <p class="sv-notice" role="status" data-role="notice" hidden></p>
     <form class="sv-form" data-role="editor" hidden><div class="sv-form-heading"><h2 data-role="editor-title">新增服务</h2><button class="sv-button sv-button-quiet" type="button" data-action="cancel">取消</button></div>
       <div class="sv-fields">
         <label class="sv-field sv-wide"><span>服务名称</span><input name="name" required maxlength="80" placeholder="例如：项目工作台" autocomplete="off"></label>
         <label class="sv-field"><span>协议</span><select name="protocol"><option value="http">网页 · HTTPS / WebSocket</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>
-        <label class="sv-field"><span>目标业务端口</span><input name="upstreamPort" type="number" required min="1" max="65535" step="1" inputmode="numeric"><small>本机业务正在监听的端口</small></label>
-        <label class="sv-field"><span>Internal 转发端口</span><input name="internalPort" type="number" required min="1" max="65535" step="1" inputmode="numeric"><small>在 Internal 隧道地址上监听</small></label>
-        <label class="sv-field"><span>Domestic 对应端口</span><input name="domesticPort" type="number" required min="1" max="65535" step="1" inputmode="numeric"><small>默认与 Internal 相同，可单独修改</small></label>
+        <label class="sv-field"><span>目标业务端口</span><input name="upstreamPort" type="number" required min="1" max="65535" step="1" inputmode="numeric"><small>保持业务现有端口，不修改业务监听</small></label>
+        <label class="sv-field"><span>Internal 转发端口</span><input name="internalPort" type="number" required min="1" max="65535" step="1" inputmode="numeric"><small>网关在隧道地址上监听，需可用端口</small></label>
+        <label class="sv-field"><span>Domestic 对应端口</span><input name="domesticPort" type="number" required min="1" max="65535" step="1" inputmode="numeric"><small>默认跟随 Internal，也可单独保留原端口</small></label>
         <label class="sv-field sv-wide"><span>访问范围</span><select name="access"><option value="h2i">仅 H2I · 已接入的客户端</option><option value="public">公网 · 无需接入 H2I</option></select></label>
       </div>
+      <p class="sv-port-note" role="status" data-role="port-note" hidden>业务若监听全部地址（0.0.0.0 或 ::），请为 Internal 另选空闲端口，避免与业务占用冲突，无需修改业务。IPv4 目标仍填 127.0.0.1；Domestic 端口可单独保留。仅监听本机回环地址的业务可以使用同端口。</p>
       <p class="sv-public-note" data-role="public-note" hidden>此服务将允许公网访问。请确认业务自身具有所需的登录与权限控制，并放行 Domestic 对应端口；网关不会代替业务登录。</p>
       <details class="sv-advanced"><summary>目标地址与业务协议</summary><div class="sv-fields"><label class="sv-field sv-wide"><span>本机目标地址</span><input name="upstreamHost" required autocomplete="off" spellcheck="false"><small>仅 127.0.0.1、localhost 或 ::1</small></label><label class="sv-field" data-role="scheme-field"><span>业务自身协议</span><select name="scheme"><option value="http">HTTP</option><option value="https">HTTPS</option></select><small>网页对外统一使用 HTTPS</small></label></div></details>
       <p class="sv-form-error" role="alert" data-role="form-error" hidden></p>
@@ -189,7 +192,7 @@ export function mountServices(root, options = {}) {
   function blocked() { const state = controller.state; return !canManage() || session.needsReauthentication === true || !state.snapshot || state.loading || state.saving || controller.active() || state.conflict || state.uncertain || state.authError; }
   function render(state) {
     if (destroyed) return;
-    const snapshot = state.snapshot;
+    const snapshot = state.snapshot, task = snapshot?.task, failed = FAILED.has(task?.status);
     get('session').hidden = canManage() && !session.needsReauthentication && !state.authError;
     get('session-message').textContent = state.authError ? '登录状态或会话验证已失效，请重新验证后再试。' : session?.unavailable ? '暂时无法读取登录状态，请稍后重试。' : !session?.authenticated ? '请先登录管理账号，再管理服务端口。' : !session?.canManage ? '当前账号没有管理权限。' : '当前登录需要重新验证后才能修改服务。';
     get('login').textContent = session?.authenticated ? '重新验证身份' : '登录管理账号';
@@ -197,6 +200,13 @@ export function mountServices(root, options = {}) {
     get('error').hidden = !state.error;
     get('error-message').textContent = state.conflict ? `${state.error || '配置已在其他窗口更新。'} 本页草稿已保留，请核对后重新编辑。` : state.error;
     get('conflict-actions').hidden = !state.conflict;
+    get('task-failure').hidden = !failed;
+    get('task-failure-title').textContent = taskLabel(task);
+    get('task-failure-message').textContent = failed ? typeof task.error === 'string' ? task.error : typeof task.error?.message === 'string' ? task.error.message : '服务变更尚未完成，请核对下方执行记录。' : '';
+    if (failed) {
+      const failureId = taskId(task) ?? `${snapshot.revision}:${task.status}`;
+      if (!expandedFailures.has(failureId)) { get('activity').open = true; expandedFailures.add(failureId); }
+    }
     get('notice').hidden = !state.notice; get('notice').textContent = state.notice;
     get('total').textContent = snapshot ? String(state.draft.length) : '—';
     get('enabled').textContent = snapshot ? String(snapshot.appliedServices.filter(item => item.enabled).length) : '—';
@@ -239,7 +249,6 @@ export function mountServices(root, options = {}) {
       }
       row.append(title, access, actions); list.append(row);
     }
-    const task = snapshot?.task;
     get('task-summary').textContent = taskLabel(task);
     get('task-detail').textContent = task ? [taskLabel(task), taskId(task) ? `任务 ${taskId(task)}` : '', typeof task.error === 'string' ? task.error : task.error?.message || ''].filter(Boolean).join(' · ') : '提交更改后，这里会显示实际执行过程。';
     get('log').replaceChildren();
@@ -254,6 +263,10 @@ export function mountServices(root, options = {}) {
   function editorVisibility() {
     get('public-note').hidden = field('access').value !== 'public';
     get('scheme-field').hidden = field('protocol').value !== 'http';
+    get('public-note').textContent = (field('protocol').value === 'http' ? '网页公网入口使用 HTTPS（含 WebSocket），即使本机业务使用 HTTP；请用 https://公网地址:Domestic端口/ 访问。' : '此服务将允许公网访问。')
+      + '请确认业务自身具有所需的登录与权限控制，并放行 Domestic 对应端口；网关不会代替业务登录。';
+    const upstream = Number(field('upstreamPort').value), internal = Number(field('internalPort').value);
+    get('port-note').hidden = !Number.isInteger(upstream) || upstream < 1 || upstream > 65535 || upstream !== internal;
   }
   function openEditor(value) {
     const service = value ? copy(value) : newService(options.makeRequestId?.());
@@ -286,8 +299,9 @@ export function mountServices(root, options = {}) {
     }
   };
   root.addEventListener('click', onClick);
-  field('internalPort').addEventListener('input', () => { if (domesticLinked) field('domesticPort').value = field('internalPort').value; });
+  field('internalPort').addEventListener('input', () => { if (domesticLinked) field('domesticPort').value = field('internalPort').value; editorVisibility(); });
   field('domesticPort').addEventListener('input', () => { domesticLinked = field('domesticPort').value === field('internalPort').value; });
+  field('upstreamPort').addEventListener('input', editorVisibility);
   field('access').addEventListener('change', editorVisibility); field('protocol').addEventListener('change', editorVisibility);
   get('editor').addEventListener('submit', async event => {
     event.preventDefault(); if (!editorOpen || blocked()) return;

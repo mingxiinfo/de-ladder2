@@ -161,6 +161,72 @@ test('mounted form links Domestic port until overridden and submits the exact sc
   assert.equal(writes[0].services[0].upstream.host, '127.0.0.1'); assert.equal(dom.role('editor').hidden, true); assert.match(dom.role('list').textContent, /待应用/); assert.doesNotMatch(dom.role('list').textContent, /已应用/);
 });
 
+test('same-port advice is nonblocking, preserves the existing business and keeps Domestic override semantics', async t => {
+  const dom = domFixture(), writes = [];
+  const ui = mountServices(dom.root, { session: { authenticated: true, canManage: true }, pollInterval: 60000,
+    request: async (_path, options) => {
+      if (options.method === 'GET') return snapshot();
+      writes.push(clone(options.body)); throw Object.assign(new Error('Internal 端口 3001 无法监听'), { status: 422 });
+    } });
+  t.after(() => ui.destroy()); await ui.ready; await dom.root.emit('click', dom.action('add'));
+  dom.field('name').value = '已有业务'; dom.field('upstreamPort').value = '3001'; await dom.field('upstreamPort').emit('input');
+  assert.equal(Number(dom.field('internalPort').value), 18080); assert.equal(Number(dom.field('domesticPort').value), 18080);
+  dom.field('internalPort').value = '3001'; await dom.field('internalPort').emit('input');
+  assert.equal(dom.role('port-note').hidden, false); assert.equal(dom.role('form-save').disabled, false);
+  assert.equal(dom.field('upstreamHost').value, '127.0.0.1'); assert.equal(dom.field('domesticPort').value, '3001');
+  await dom.role('editor').emit('submit');
+  assert.equal(writes.length, 1, 'same-port advice must not reject a valid loopback-only binding');
+  assert.equal(dom.role('editor').hidden, false); assert.equal(dom.field('upstreamPort').value, '3001');
+  assert.equal(dom.field('internalPort').value, '3001'); assert.match(dom.role('error-message').textContent, /3001/);
+  dom.field('internalPort').value = '13001'; await dom.field('internalPort').emit('input');
+  assert.equal(dom.role('port-note').hidden, true); assert.equal(dom.field('domesticPort').value, '13001');
+  dom.field('domesticPort').value = '3001'; await dom.field('domesticPort').emit('input');
+  dom.field('internalPort').value = '13002'; await dom.field('internalPort').emit('input');
+  assert.equal(dom.field('domesticPort').value, '3001'); assert.equal(dom.field('upstreamPort').value, '3001');
+  dom.field('access').value = 'public'; await dom.field('access').emit('change');
+  assert.match(dom.role('public-note').textContent, /HTTPS.*本机业务使用 HTTP/);
+  assert.match(dom.role('public-note').textContent, /https:\/\/公网地址:Domestic端口/);
+  dom.field('protocol').value = 'tcp'; await dom.field('protocol').emit('change');
+  assert.doesNotMatch(dom.role('public-note').textContent, /HTTPS/);
+});
+
+test('asynchronous apply failure shows its safe reason immediately while retaining desired inputs and actual applied ports', async t => {
+  const dom = domFixture(), applied = service(); let current = snapshot({ revision: 1, appliedRevision: 1, services: [applied], appliedServices: [applied] });
+  const reason = 'Internal 端口 3001 无法监听 <img src=x onerror=alert(1)>';
+  const ui = mountServices(dom.root, { session: { authenticated: true, canManage: true }, pollInterval: 60000,
+    request: async (path, options) => {
+      if (options.method === 'PUT') {
+        current = snapshot({ revision: 2, appliedRevision: 1, services: clone(options.body.services), appliedServices: [applied], task: { taskId: 'new-task', status: 'running' } });
+        return { taskId: 'new-task', revision: 2 };
+      }
+      if (path.endsWith('/tasks/new-task')) { current.task = { taskId: 'new-task', status: 'failed', error: { code: 'SERVICE_PORT_CONFLICT', message: reason } }; return clone(current.task); }
+      return clone(current);
+    } });
+  t.after(() => ui.destroy()); await ui.ready;
+  const edit = () => dom.role('list').children[0].children[2].children.find(item => item.textContent === '编辑');
+  await edit().emit('click'); dom.field('upstreamPort').value = '3001'; dom.field('internalPort').value = '3001'; await dom.field('internalPort').emit('input');
+  await dom.role('editor').emit('submit'); assert.equal(dom.role('task-failure').hidden, true);
+  await ui.controller.poll();
+  assert.equal(dom.role('task-failure').hidden, false); assert.equal(dom.role('task-failure-message').textContent, reason);
+  assert.equal(dom.role('task-failure-message').children.length, 0, 'server error text must not create DOM elements');
+  assert.equal(dom.role('activity').open, true); assert.match(dom.role('revision').textContent, /已保存版本 2 · 已应用版本 1/);
+  assert.equal(ui.controller.state.draft[0].internalPort, 3001); assert.equal(ui.controller.state.snapshot.appliedServices[0].internalPort, 18080);
+  assert.match(dom.role('list').textContent, /应用失败/); assert.match(dom.role('list').textContent, /当前生效.*18080/);
+  await edit().emit('click'); assert.equal(Number(dom.field('internalPort').value), 3001); assert.equal(Number(dom.field('upstreamPort').value), 3001);
+});
+
+test('each failed task expands execution records once and respects later manual collapse', async t => {
+  const dom = domFixture(); let current = snapshot({ task: { taskId: 'first-failure', status: 'failed', error: { message: '端口被占用' } } });
+  const ui = mountServices(dom.root, { session: { authenticated: true, canManage: true }, pollInterval: 60000, request: async () => clone(current) });
+  t.after(() => ui.destroy()); await ui.ready; assert.equal(dom.role('activity').open, true);
+  dom.role('activity').open = false; await ui.controller.load(); assert.equal(dom.role('activity').open, false);
+  current.task.error.message = '同一任务的补充诊断'; await ui.controller.load(); assert.equal(dom.role('activity').open, false);
+  assert.equal(dom.role('task-failure-message').textContent, '同一任务的补充诊断');
+  current.task = { taskId: 'second-failure', status: 'failed', error: '新的端口错误' }; await ui.controller.load();
+  assert.equal(dom.role('activity').open, true); assert.equal(dom.role('task-failure-message').textContent, '新的端口错误');
+  current.task = { taskId: 'success', status: 'completed' }; await ui.controller.load(); assert.equal(dom.role('task-failure').hidden, true);
+});
+
 test('mounted list renders server-controlled text safely and read-only accounts cannot edit', async t => {
   const dom = domFixture(); const item = service({ name: '<img src=x onerror=alert(1)>' });
   const ui = mountServices(dom.root, { session: { authenticated: true, canManage: true }, pollInterval: 60000, request: async () => snapshot({ services: [item], appliedServices: [item], task: { taskId: 'old', status: 'failed', events: [{ at: '2026-12-02T00:00:00Z', stage: 'gateway', level: 'error', message: '<script>secret()</script>' }] } }) });
