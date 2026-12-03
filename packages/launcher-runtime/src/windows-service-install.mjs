@@ -247,7 +247,7 @@ export async function upgradeWindowsRuntime(configFile,{bundle,signal,onProgress
   next.coreDir=join(newSpec.paths.installRoot,'payload','core');next.postgresDir=join(newSpec.paths.installRoot,'payload','postgresql');
   if(next.siteNetwork)next.siteNetwork.dnsExecutable=join(newSpec.paths.installRoot,'payload','dns','coredns.exe');
   next.serviceInstall={...oldConfig.serviceInstall,installRoot:newSpec.paths.installRoot,packageDigest:packageInfo.digest,updatedAt:new Date().toISOString()};
-  await configureGatewayFirewall(next,{previousRoot:oldSpec.paths.installRoot,signal,run:io.run});
+  await mark('configuring-firewall');await configureGatewayFirewall(next,{previousRoot:oldSpec.paths.installRoot,signal,run:io.run});
   await mark('switching');switched=true;await io.atomicJson(configFile,next);await setBinary(newSpec);
   await mark('starting');const before=await io.readStatus(newSpec.paths.status).catch(()=>null),startedAt=Date.now();
   await invoke(newSpec.commands.start,{signal,run:io.run});await ready(next,newSpec,io,{signal,beforeAt:before?.at,startedAt});

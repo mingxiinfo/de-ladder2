@@ -58,6 +58,9 @@
 | 50 | [Internal 状态授权与草稿恢复](50.runtime-authorization-and-draft-reconciliation.md) | 重启后缺 UAC 会话不等于服务故障；只授权核对、保存队列超时及 checkpoint/revision 恢复 |
 | 51 | [Connect 连接资料与本机运维 Token](51.connect-profile-and-local-ops-token.md) | Mac 导入 .h2i.json 与初始账号登录；WG/OVPN 边界；Internal 显式授权查看 Token，非 Domestic 或客户端登录凭据 |
 | 52 | [Windows 业务端口与网关监听](52.windows-service-port-binding.md) | 业务 loopback 可用但同端口网关绑定失败；目标/Internal/Domestic 三端口、错误分类和失败任务显示 |
+| 53 | [自动 Internal 端口与简化服务表单](53.automatic-service-ports-and-simple-ui.md) | 自动分配并持久化中转端口、简化表单；Windows 防火墙掩码修复，公网 3001 已验证，Mac H2I 待反馈 |
+
+**当前入口：自动端口与简化服务表单先读 [53](53.automatic-service-ports-and-simple-ui.md)。** 业务目标保持实际监听端口；Internal 自动选择，Domestic 默认跟随业务端口。本轮已升级 Windows/Domestic 组件，验证公网 3001 经自动 Internal 65200 回源业务 3001；Mac 手机热点 H2I 仍待用户实测反馈。
 
 **接着做：Windows 服务映射同端口失败先读 52；Mac Connect 导入/登录与本机运维 Token 看 51；Internal 重启后的状态核对与草稿提示看 50；Connect 开发、Mac 应用/分发包看 49；当前集成与 Core 来源看 47，prod 归档看 48，审计过程看 46；产品现场结果看 45，再按需看 44–39 的历史排障；按 33 的任务门槛推进。** 业务目标端口、Internal 网关端口和 Domestic 公网端口可独立设置；本机业务可访问不证明网关已绑定或公网发布成功。Connect 使用 .h2i.json 与账号密码，Ops Token 仅在 Internal 本机显式授权查看，Domestic 不持有；公网用户管理 UI 尚未接入。缺少授权读取受保护运行状态时应显示未知，不判为未安装或服务故障；本轮修复不代表现场升级。Connect 默认不需要 v1 目录，开发与成品共享安装身份和网络归属；Mac 真实打包、签名与跨机 H2I 仍需在 Mac 验收。当前已按 main 主线选取 prod Core、客户端选址、平台引擎与验收素材；不整体合并 prod，不修改既有运行快照。此前已实测 Windows/Domestic 网关升级、公网管理入口、HTTP 服务发布/范围切换/改端口/停用，以及 H2I 登录、租约、peer 同步和撤权；独立 Mac 的实际隧道、split DNS 与业务访问仍待验收。P0/P1 未整体完成，Docker/K8s 与多机高可用仍是后续。prod 的同号文档来自另一条路线，不直接覆盖这里的产品决策。
 

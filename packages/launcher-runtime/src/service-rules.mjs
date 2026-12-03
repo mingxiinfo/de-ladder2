@@ -14,6 +14,13 @@ export function serviceReservedPorts(input) {
 }
 /** Only explicit local services. No arbitrary shell, routes, remote upstream or raw gateway configuration. */
 export function validateServiceRules(profile, input) {
+  return normalizeRules(profile, input, false);
+}
+/** Automatic ports exist only in an incoming request, never in persisted or published rules. */
+export function normalizeServiceRequests(profile, input) {
+  return normalizeRules(profile, input, true);
+}
+function normalizeRules(profile, input, automatic) {
   if (!Array.isArray(input) || input.length > 32) throw invalid('最多配置 32 个服务。');
   const reserved = serviceReservedPorts(profile), ids = new Set(), listeners = new Set(), publications = new Set();
   const rules = input.map(item => {
@@ -24,16 +31,17 @@ export function validateServiceRules(profile, input) {
     const upstream = item.upstream;
     if (!object(upstream, ['host','port','scheme']) || !['127.0.0.1','localhost','::1'].includes(upstream.host) || !port(upstream.port)) throw invalid('业务目标必须是本机 127.0.0.1、localhost 或 ::1 的有效端口。');
     if (item.protocol === 'http' ? !['http','https'].includes(upstream.scheme) : upstream.scheme !== undefined) throw invalid('HTTP 服务需选择 http 或 https 上游；TCP/UDP 不填写上游方案。');
-    const domesticPort = item.domesticPort ?? item.internalPort, transport = item.protocol === 'udp' ? 'udp' : 'tcp';
+    const domesticPort = item.domesticPort ?? upstream.port, transport = item.protocol === 'udp' ? 'udp' : 'tcp';
+    const auto = automatic && item.internalPort === null;
     if (reserved.internal[transport].includes(upstream.port) || (transport === 'tcp' && [18089,18099].includes(upstream.port))) throw invalid('业务目标不能指向 QP Tunnel 的管理、数据库、DNS 或安装控制端口。');
-    if (!port(item.internalPort) || !port(domesticPort)) throw invalid('映射端口需为 1–65535 的整数。');
+    if ((!auto && !port(item.internalPort)) || !port(domesticPort)) throw invalid('映射端口需为 1–65535 的整数；自动 Internal 端口请使用 null。');
     if (reserved.internal[transport].includes(item.internalPort)) throw invalid('Internal 端口与系统服务冲突，请选择其他端口。');
     if (item.access === 'public' && reserved.domestic[transport].includes(domesticPort)) throw invalid('Domestic 端口与管理入口、SSH 或隧道端口冲突。');
     if (item.enabled) {
       const local = `${transport}:${item.internalPort}`, remote = `${transport}:${domesticPort}`;
-      if (listeners.has(local)) throw invalid('多个已启用服务不能使用同一 Internal 端口。');
+      if (!auto && listeners.has(local)) throw invalid('多个已启用服务不能使用同一 Internal 端口。');
       if (item.access === 'public' && publications.has(remote)) throw invalid('多个公网服务不能使用同一 Domestic 端口。');
-      listeners.add(local); if (item.access === 'public') publications.add(remote);
+      if (!auto) listeners.add(local); if (item.access === 'public') publications.add(remote);
     }
     ids.add(item.id);
     return { id: item.id, name: item.name.trim(), protocol: item.protocol,

@@ -26,7 +26,7 @@ function inspectionFailure(error) {
 }
 const serviceProgressTitles = {
   'checking-target': '检查 Windows 服务目录', 'checking-permissions': '核验服务目录权限', 'verifying-code': '校验已准备的程序文件',
-  reused: '沿用已核验的服务程序', copying: '复制已校验程序', permissions: '配置服务专属权限',
+  reused: '沿用已核验的服务程序', copying: '复制已校验程序', permissions: '配置服务专属权限', 'configuring-firewall': '更新 QP 网关防火墙规则',
   configured: '保存常驻配置', registering: '注册 Windows 服务', starting: '等待服务就绪', ready: '常驻服务已就绪',
 };
 

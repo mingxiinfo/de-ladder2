@@ -390,12 +390,13 @@ async function screenshot(name) {
   // The service/account UI uses fixed local API mocks. No identity password,
   // real gateway, SSH host or installed Windows service is changed by this test.
   const servicesSaved=await server.state.profile();let servicesElevated=false,serviceAuthorizations=0,serviceWrites=0,resetWrites=0,resetBody,authorizationView='overview';
-  let serviceState={revision:0,appliedRevision:0,services:[],appliedServices:[],task:null,gateway:{phase:'ready'},capabilities:{protocols:['http','tcp','udp']},ports:{internalAddress:'10.203.0.2',publicHost:'203.0.113.74'}};
+  let submittedServices;
+  let serviceState={revision:0,appliedRevision:0,services:[],appliedServices:[],task:null,gateway:{phase:'ready'},capabilities:{protocols:['http','tcp','udp'],autoInternalPort:true},ports:{internalAddress:'10.203.0.2',publicHost:'203.0.113.74'}};
   server.runtime.elevationStatus=()=>({available:true,elevated:servicesElevated,requesting:false,authorization:{appName:'QP Tunnel',publisher:'unknown',development:true}});
   server.runtime.ensureElevated=async()=>{serviceAuthorizations++;assert.equal((await checkpoint()).view,authorizationView);servicesElevated=true;return server.runtime.elevationStatus();};
   server.runtime.snapshot=async(...args)=>{const value=await originalSnapshot(...args);value.status={...value.status,phase:'service-ready',prepared:true,profileMatches:true,profileRevision:servicesSaved.revision,deploymentId:servicesSaved.profile.deploymentId,profileDigest:'fixture-managed-profile',systemServiceInstalled:true};value.service.status={installed:true,ready:true,state:'Running'};value.gatewayUpgrade={available:true,reason:null};return value;};
   server.runtime.services=async()=>structuredClone(serviceState);
-  server.runtime.saveServices=async body=>{assert.equal(servicesElevated,true);assert.equal(body.expectedRevision,serviceState.revision);serviceWrites++;serviceState={...serviceState,revision:serviceState.revision+1,appliedRevision:serviceState.revision+1,services:body.services,appliedServices:body.services,task:{id:body.requestId,status:'completed',events:[{at:new Date().toISOString(),stage:'completed',message:'测试转发配置已应用'}]}};return {taskId:body.requestId,revision:serviceState.revision};};
+  server.runtime.saveServices=async body=>{assert.equal(servicesElevated,true);assert.equal(body.expectedRevision,serviceState.revision);serviceWrites++;submittedServices=structuredClone(body.services);const resolved=body.services.map(rule=>({...rule,internalPort:rule.internalPort??18081}));serviceState={...serviceState,revision:serviceState.revision+1,appliedRevision:serviceState.revision+1,services:resolved,appliedServices:resolved,task:{id:body.requestId,status:'completed',events:[{at:new Date().toISOString(),stage:'completed',message:'测试转发配置已应用'}]}};return {taskId:body.requestId,revision:serviceState.revision};};
   server.runtime.serviceTask=async id=>{assert.equal(id,serviceState.task.id);return serviceState.task;};
   server.runtime.adminAccount=async()=>({account:'fixture-installed-admin',managementUrl:new URL('/admin/',servicesSaved.profile.access.publicBaseUrl).href,expectedRevision:servicesSaved.revision});
   server.runtime.resetAdminPassword=async body=>{resetWrites++;resetBody={...body};return {status:'completed',account:'fixture-installed-admin',sessionsRevoked:true,tokensRevoked:0};};
@@ -405,22 +406,28 @@ async function screenshot(name) {
   assert.equal(serviceAuthorizations,1);assert.equal(await get(`document.querySelector('#local-services-root [data-role="home"]').hidden`),true);
   await evaluate(`document.querySelector('#local-services-root [data-action="add"]').click()`);
   assert.equal(await get(`document.querySelector('#local-services-root [name="access"]').value`),'h2i');
-  await evaluate(`const root=document.getElementById('local-services-root');root.querySelector('[name="name"]').value='已有工作台';const internal=root.querySelector('[name="internalPort"]');internal.value='18081';internal.dispatchEvent(new Event('input'));`);
-  assert.equal(await get(`document.querySelector('#local-services-root [name="domesticPort"]').value`),'18081');
+  await evaluate(`const root=document.getElementById('local-services-root');root.querySelector('[name="name"]').value='已有工作台';const upstream=root.querySelector('[name="upstreamPort"]');upstream.value='3001';upstream.dispatchEvent(new Event('input'));`);
+  assert.equal(await get(`document.querySelector('#local-services-root [name="domesticPort"]').value`),'3001');
+  assert.equal(await get(`document.querySelector('#local-services-root [name="internalPort"]').value`),'');
+  assert.equal(await get(`document.querySelector('#local-services-root [data-role="advanced"]').open`),false);
   await screenshot('local-services-add.png');
   await evaluate(`document.querySelector('#local-services-root [data-role="editor"]').requestSubmit()`);
   await until(()=>get(`document.querySelector('#local-services-root [data-role="list"]').textContent.includes('已应用')`),'Shared service application not polled to applied');
   assert.equal(serviceWrites,1);assert.equal(serviceState.services[0].upstream.host,'127.0.0.1');assert.equal(serviceState.services[0].access,'h2i');
+  assert.equal(submittedServices[0].internalPort,null);assert.equal(serviceState.services[0].internalPort,18081);assert.equal(serviceState.services[0].domesticPort,3001);
   assert.equal(await get('document.body.scrollWidth <= innerWidth'),true);
   await screenshot('local-services.png');
   await evaluate(`Array.from(document.querySelectorAll('#local-services-root .sv-service-actions button')).find(button=>button.textContent==='编辑').click()`);
   assert.equal(await get(`document.querySelector('#local-services-root [data-role="editor-title"]').textContent`),'编辑服务');
   assert.equal(await get(`document.querySelector('#local-services-root [name="name"]').value`),'已有工作台');
+  assert.equal(await get(`document.querySelector('#local-services-root [name="internalPort"]').value`),'18081');
+  assert.equal(await get(`document.querySelector('#local-services-root [data-role="advanced"]').open`),false);
   await screenshot('local-services-edit.png');
   await evaluate(`document.querySelector('#local-services-root [data-action="cancel"]').click()`);
   window.setSize(390,844);await evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);assert.equal(await get('document.body.scrollWidth <= innerWidth'),true);
   await screenshot('local-services-mobile.png');
-  checks.push('shared local services request explicit authorization, default to H2I, link ports and reflect actual task state without desktop/mobile overflow');
+  checks.push('shared local services hide advanced ports, default to H2I and request automatic Internal allocation while Domestic follows the business port');
+  checks.push('applied numeric ports survive editing and navigation without resubmission or desktop/mobile overflow');
   window.setSize(1224,1000);
   await until(async()=>(await checkpoint()).view==='overview','Service-page navigation checkpoint not settled');
   await evaluate(`{
@@ -453,6 +460,7 @@ async function screenshot(name) {
   assert.equal(await get(`document.querySelector('#local-services-root [data-role="port-note"]').hidden`),false);
   assert.match(await get(`document.querySelector('#local-services-root [data-role="port-note"]').textContent`),/0\.0\.0\.0/);
   assert.match(await get(`document.querySelector('#local-services-root [data-role="public-note"]').textContent`),/HTTPS/);
+  await evaluate(`document.querySelector('#local-services-root [data-role="advanced"]').open=true`);
   await screenshot('services-same-port-hint.png');
   await evaluate(`{const root=document.getElementById('local-services-root');for(const [name,value] of [['internalPort','13001'],['domesticPort','3001']]){const input=root.querySelector('[name="'+name+'"]');input.value=value;input.dispatchEvent(new Event('input'));}}`);
   assert.equal(await get(`document.querySelector('#local-services-root [name="upstreamPort"]').value`),'3001');
@@ -460,6 +468,11 @@ async function screenshot(name) {
   assert.equal(await get(`document.querySelector('#local-services-root [name="domesticPort"]').value`),'3001');
   assert.equal(await get(`document.querySelector('#local-services-root [data-role="port-note"]').hidden`),true);
   assert.equal(await get(`document.querySelector('#local-services-root [data-role="form-save"]').disabled`),false);
+  assert.equal(serviceWrites,1);
+  await evaluate(`document.querySelector('#local-services-root [data-action="auto-internal"]').click()`);
+  assert.equal(await get(`document.querySelector('#local-services-root [name="internalPort"]').value`),'');
+  assert.equal(await get(`document.querySelector('#local-services-root [name="upstreamPort"]').value`),'3001');
+  assert.equal(await get(`document.querySelector('#local-services-root [name="domesticPort"]').value`),'3001');
   assert.equal(serviceWrites,1);
   await evaluate(`document.querySelector('#local-services-root [data-action="cancel"]').click()`);
   serviceState=successfulServices;

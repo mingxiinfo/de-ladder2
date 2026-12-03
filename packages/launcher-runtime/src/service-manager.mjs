@@ -2,7 +2,8 @@ import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { serviceDirectory, readServiceJson, writeServiceJson, validateServicesState, emptyServicesState, serviceError } from './service-state.mjs';
-import { validateServiceRules, serviceGeneration, serviceReservedPorts } from './service-rules.mjs';
+import { normalizeServiceRequests, validateServiceRules, serviceGeneration, serviceReservedPorts } from './service-rules.mjs';
+import { allocateInternalPorts } from './service-port-allocation.mjs';
 import { buildDomesticServicesRequest, applyDomesticServices } from './domestic-services.mjs';
 
 const active = task => ['queued','running'].includes(task?.status);
@@ -13,7 +14,7 @@ const publicError = error => ({ code: /^SERVICE_|^GATEWAY_/.test(error?.code || 
 
 /** The Identity process is the sole writer; the gateway consumes an owned desired-state file. */
 export async function createServiceManager(runtime, dependencies = {}) {
-  const io = { directory: serviceDirectory, read: readServiceJson, write: writeServiceJson, remote: applyDomesticServices, delay, ...dependencies };
+  const io = { directory: serviceDirectory, read: readServiceJson, write: writeServiceJson, remote: applyDomesticServices, allocate: allocateInternalPorts, delay, ...dependencies };
   const directory = await io.directory(runtime), stateFile = join(directory,'services.json'), controller = new AbortController();
   let state = validateServicesState(runtime, await io.read(stateFile,{optional:true}) || emptyServicesState(runtime));
   state.domesticRevision ??= 0;
@@ -97,18 +98,35 @@ export async function createServiceManager(runtime, dependencies = {}) {
       const fresh=status?.deploymentId===runtime.profile.deploymentId&&Date.now()-Date.parse(status.checkedAt)<5000;
       return {revision:state.revision,appliedRevision:state.appliedRevision,services:structuredClone(state.services),appliedServices:structuredClone(state.appliedServices),
         task:structuredClone(state.tasks.at(-1)||null),gateway:fresh?status:{phase:'unavailable',listeners:[]},
-        capabilities:{protocols:['http','tcp','udp'],websocket:true,limit:32},
+        capabilities:{protocols:['http','tcp','udp'],websocket:true,autoInternalPort:true,limit:32},
         ports:{internalAddress:runtime.profile.network.internalAddress,internalHost:`launcher.${runtime.profile.access.dns.zone}`,publicHost:new URL(runtime.profile.access.publicBaseUrl).hostname,reserved:serviceReservedPorts(runtime.profile)}};
     },
     task(id) { const task=state.tasks.find(item=>item.id===id);if(!task)throw serviceError('SERVICE_TASK_NOT_FOUND','任务不存在。',404);return structuredClone(task); },
     put(input) { return locked(async()=>{
       if(closed)throw serviceError('SERVICE_CLOSED','服务正在停止。',503);
       if(!input||Object.keys(input).some(key=>!['expectedRevision','requestId','services'].includes(key))||!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<0||!/^[A-Za-z0-9-]{8,80}$/.test(input.requestId||''))throw serviceError('SERVICE_REQUEST_INVALID','服务变更请求无效。',422);
-      const services=validateServiceRules(runtime.profile,input.services), requestHash=fingerprint({...input,services});
       const previous=state.tasks.find(item=>item.id===input.requestId);
-      if(previous) { if(previous.requestHash!==requestHash)throw serviceError('SERVICE_REQUEST_CONFLICT','请求编号已用于其他配置，请刷新后重试。');if(previous.error?.code==='SERVICE_REMOTE_UNCONFIRMED'&&!running){previous.status='queued';await persist();launch(previous);}return {taskId:previous.id,revision:previous.revision}; }
+      let requested,requestHash;
+      // Replay a pre-auto numeric request before applying the new Domestic default:
+      // its business port may be reserved on Domestic while its old Internal port was legal.
+      if(previous&&Array.isArray(input.services)&&input.services.every(rule=>Number.isInteger(rule?.internalPort))) {
+        try {
+          const services=validateServiceRules(runtime.profile,input.services.map(rule=>({...rule,domesticPort:rule.domesticPort??rule.internalPort})));
+          const legacyHash=fingerprint({...input,services});
+          if(previous.requestHash===legacyHash)requestHash=legacyHash;
+        } catch { /* Only an exact old normalized hash can authorize legacy replay. */ }
+      }
+      if(requestHash===undefined) {
+        requested=normalizeServiceRequests(runtime.profile,input.services);
+        requestHash=fingerprint({expectedRevision:input.expectedRevision,requestId:input.requestId,services:requested});
+      }
+      if(previous) {
+        if(previous.requestHash!==requestHash)throw serviceError('SERVICE_REQUEST_CONFLICT','请求编号已用于其他配置，请刷新后重试。');
+        if(previous.error?.code==='SERVICE_REMOTE_UNCONFIRMED'&&!running){previous.status='queued';await persist();launch(previous);}return {taskId:previous.id,revision:previous.revision};
+      }
       if(running||state.tasks.some(active))throw serviceError('SERVICE_BUSY','上一项服务变更尚未结束，请稍后重试。');
       if(input.expectedRevision!==state.revision)throw serviceError('SERVICE_REVISION_CONFLICT','配置已在其他窗口修改，请刷新后核对。');
+      const services=await io.allocate(runtime.profile,requested,{appliedServices:state.appliedServices,signal:controller.signal});
       const task={id:input.requestId,requestHash,revision:state.revision+1,domesticRevision:state.domesticRevision+1,services,status:'queued',createdAt:now(),updatedAt:now(),events:[]};
       state={...state,revision:task.revision,services,tasks:[...state.tasks.slice(-19),task]};await persist();launch(task);return {taskId:task.id,revision:task.revision};
     }); },

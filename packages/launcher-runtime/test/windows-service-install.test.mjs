@@ -69,8 +69,11 @@ test('explicit runtime upgrade switches only owned code, preserves old package a
     }return {code:0,stdout:''};
    }
   };
-  if(failStart)await assert.rejects(upgradeWindowsRuntime(setup.configFile,{bundle,dependencies}));
-  else assert.equal((await upgradeWindowsRuntime(setup.configFile,{bundle,dependencies})).phase,'runtime-upgraded');
+  const phases=[],options={bundle,dependencies,onProgress:phase=>phases.push(phase)};
+  if(failStart)await assert.rejects(upgradeWindowsRuntime(setup.configFile,options));
+  else assert.equal((await upgradeWindowsRuntime(setup.configFile,options)).phase,'runtime-upgraded');
+  assert.ok(phases.indexOf('configuring-firewall')>phases.lastIndexOf('verifying-code'));
+  assert.ok(phases.indexOf('switching')>phases.indexOf('configuring-firewall'));
   const actual=JSON.parse(await readFile(setup.configFile,'utf8'));assert.equal(state,'Running');
   assert.equal(actual.serviceCode.installRoot===oldRoot,failStart);assert.equal(await readFile(join(oldRoot,'runtime/node.exe'),'utf8'),'fake-node');assert.equal(await readFile(join(setup.stateRoot,'business-data.txt'),'utf8'),'keep');
   assert.equal(calls.includes('uninstall'),false);assert.equal(calls.includes('install'),false);

@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServicesController, createBrowserTransport, mountServices, newService, validateService, serviceState, serviceEndpoint } from '../ui/services/services.js';
 
-const service = (changes = {}) => ({ ...newService('workspace'), name: '项目工作台', ...changes });
+const service = (changes = {}) => ({ ...newService('workspace'), name: '项目工作台', internalPort: 18080, domesticPort: 18080, ...changes });
 const snapshot = (changes = {}) => ({ revision: 0, appliedRevision: 0, services: [], appliedServices: [], task: null,
   capabilities: { protocols: ['http', 'tcp', 'udp'] }, ports: { internalAddress: '10.203.0.2', publicHost: 'example.test' }, ...changes });
 const clone = value => JSON.parse(JSON.stringify(value));
 
-test('new service defaults to H2I and local upstream; public and protocol conflicts follow actual listeners', () => {
-  const item = service(); assert.equal(item.access, 'h2i'); assert.equal(item.upstream.host, '127.0.0.1'); assert.equal(item.internalPort, item.domesticPort);
+test('new service defaults to H2I, local upstream and a matching Domestic business port; conflicts follow actual listeners', () => {
+  const fresh = newService(); assert.equal(fresh.access, 'h2i'); assert.equal(fresh.upstream.host, '127.0.0.1'); assert.equal(fresh.domesticPort, fresh.upstream.port);
+  const item = service();
   assert.deepEqual(validateService(item), []);
   assert.ok(validateService({ ...item, upstream: { host: '192.168.1.8', port: 80, scheme: 'http' } }).some(text => text.includes('目标地址')));
   assert.ok(validateService({ ...item, internalPort: 0 }).length);
@@ -148,14 +149,15 @@ function domFixture() {
   return { root, role: name => root.querySelector(`[data-role="${name}"]`), field: name => root.querySelector(`[name="${name}"]`), action: name => root.querySelector(`[data-action="${name}"]`) };
 }
 
-test('mounted form links Domestic port until overridden and submits the exact schema', async t => {
+test('mounted form links Domestic to the business port until overridden and submits the exact schema', async t => {
   const dom = domFixture(), writes = [];
   const ui = mountServices(dom.root, { session: { authenticated: true, canManage: true }, makeRequestId: () => 'new-id', pollInterval: 60000,
     request: async (_path, options) => { if (options.method === 'GET') return snapshot(); writes.push(options.body); return { taskId: 'task-1', revision: 1 }; } });
   t.after(() => ui.destroy()); await ui.ready; await dom.root.emit('click', dom.action('add'));
   assert.equal(dom.field('access').value, 'h2i'); assert.equal(dom.role('public-note').hidden, true);
-  dom.field('name').value = '工作台'; dom.field('internalPort').value = '18081'; await dom.field('internalPort').emit('input'); assert.equal(dom.field('domesticPort').value, '18081');
-  dom.field('domesticPort').value = '18444'; await dom.field('domesticPort').emit('input'); dom.field('internalPort').value = '18082'; await dom.field('internalPort').emit('input'); assert.equal(dom.field('domesticPort').value, '18444');
+  dom.field('name').value = '工作台'; dom.field('upstreamPort').value = '18081'; await dom.field('upstreamPort').emit('input'); assert.equal(dom.field('domesticPort').value, '18081');
+  dom.field('domesticPort').value = '18444'; await dom.field('domesticPort').emit('input'); dom.field('upstreamPort').value = '18082'; await dom.field('upstreamPort').emit('input'); assert.equal(dom.field('domesticPort').value, '18444');
+  dom.field('internalPort').value = '18082'; await dom.field('internalPort').emit('input'); assert.equal(dom.field('domesticPort').value, '18444');
   dom.field('access').value = 'public'; await dom.field('access').emit('change'); assert.equal(dom.role('public-note').hidden, false);
   await dom.role('editor').emit('submit'); assert.equal(writes.length, 1); assert.equal(writes[0].services[0].internalPort, 18082); assert.equal(writes[0].services[0].domesticPort, 18444);
   assert.equal(writes[0].services[0].upstream.host, '127.0.0.1'); assert.equal(dom.role('editor').hidden, true); assert.match(dom.role('list').textContent, /待应用/); assert.doesNotMatch(dom.role('list').textContent, /已应用/);
@@ -170,7 +172,7 @@ test('same-port advice is nonblocking, preserves the existing business and keeps
     } });
   t.after(() => ui.destroy()); await ui.ready; await dom.root.emit('click', dom.action('add'));
   dom.field('name').value = '已有业务'; dom.field('upstreamPort').value = '3001'; await dom.field('upstreamPort').emit('input');
-  assert.equal(Number(dom.field('internalPort').value), 18080); assert.equal(Number(dom.field('domesticPort').value), 18080);
+  assert.equal(Number(dom.field('internalPort').value), 18080); assert.equal(Number(dom.field('domesticPort').value), 3001);
   dom.field('internalPort').value = '3001'; await dom.field('internalPort').emit('input');
   assert.equal(dom.role('port-note').hidden, false); assert.equal(dom.role('form-save').disabled, false);
   assert.equal(dom.field('upstreamHost').value, '127.0.0.1'); assert.equal(dom.field('domesticPort').value, '3001');
@@ -179,7 +181,7 @@ test('same-port advice is nonblocking, preserves the existing business and keeps
   assert.equal(dom.role('editor').hidden, false); assert.equal(dom.field('upstreamPort').value, '3001');
   assert.equal(dom.field('internalPort').value, '3001'); assert.match(dom.role('error-message').textContent, /3001/);
   dom.field('internalPort').value = '13001'; await dom.field('internalPort').emit('input');
-  assert.equal(dom.role('port-note').hidden, true); assert.equal(dom.field('domesticPort').value, '13001');
+  assert.equal(dom.role('port-note').hidden, true); assert.equal(dom.field('domesticPort').value, '3001');
   dom.field('domesticPort').value = '3001'; await dom.field('domesticPort').emit('input');
   dom.field('internalPort').value = '13002'; await dom.field('internalPort').emit('input');
   assert.equal(dom.field('domesticPort').value, '3001'); assert.equal(dom.field('upstreamPort').value, '3001');
@@ -225,6 +227,67 @@ test('each failed task expands execution records once and respects later manual 
   current.task = { taskId: 'second-failure', status: 'failed', error: '新的端口错误' }; await ui.controller.load();
   assert.equal(dom.role('activity').open, true); assert.equal(dom.role('task-failure-message').textContent, '新的端口错误');
   current.task = { taskId: 'success', status: 'completed' }; await ui.controller.load(); assert.equal(dom.role('task-failure').hidden, true);
+});
+
+test('new automatic service uses null only when advertised and never requires changing the existing business port', () => {
+  const automatic = { ...newService('auto', { autoInternalPort: true }), name: '自动服务' };
+  assert.equal(automatic.internalPort, null); assert.equal(automatic.domesticPort, automatic.upstream.port);
+  assert.equal(automatic.protocol, 'http'); assert.equal(automatic.upstream.host, '127.0.0.1');
+  assert.deepEqual(validateService(automatic, [], { autoInternalPort: true }), []);
+  assert.ok(validateService(automatic).some(message => message.includes('Internal')));
+  assert.equal(newService('manual').internalPort, 18080);
+});
+
+test('simple auto form resolves once, reopens assigned ports without saving, and reallocates only on explicit request', async t => {
+  const dom = domFixture(), writes = [], auto = { protocols: ['http', 'tcp', 'udp'], autoInternalPort: true };
+  let current = snapshot({ capabilities: auto });
+  const ui = mountServices(dom.root, { session: { authenticated: true, canManage: true }, pollInterval: 60000, makeRequestId: () => `auto-${writes.length}`,
+    request: async (_path, options) => {
+      if (options.method === 'GET') return clone(current);
+      writes.push(clone(options.body));
+      const resolved = options.body.services.map(item => ({ ...item, internalPort: item.internalPort === null ? 32000 + writes.length : item.internalPort }));
+      current = snapshot({ capabilities: auto, revision: writes.length, appliedRevision: writes.length, services: resolved, appliedServices: resolved, task: { taskId: `task-${writes.length}`, status: 'completed' } });
+      return { taskId: `task-${writes.length}`, revision: writes.length };
+    } });
+  t.after(() => ui.destroy()); await ui.ready; await dom.root.emit('click', dom.action('add'));
+  assert.equal(dom.role('advanced').open, false); assert.equal(dom.role('auto-port-upgrade').hidden, true);
+  assert.equal(dom.field('internalPort').value, ''); assert.equal(dom.field('internalPort').required, false);
+  dom.field('name').value = '已有业务'; dom.field('upstreamPort').value = '3001'; await dom.field('upstreamPort').emit('input');
+  dom.field('access').value = 'public'; await dom.field('access').emit('change');
+  assert.equal(dom.field('domesticPort').value, '3001'); assert.match(dom.role('route-preview').textContent, /公网 https:\/\/example\.test:3001\/ → 本机业务 127\.0\.0\.1:3001/);
+  assert.doesNotMatch(dom.role('route-preview').textContent, /Internal|null|32001/);
+  await dom.role('editor').emit('submit'); assert.equal(writes[0].services[0].internalPort, null); assert.equal(writes[0].services[0].upstream.port, 3001);
+  await ui.controller.load(); assert.equal(ui.controller.state.draft[0].internalPort, 32001);
+  const edit = () => dom.role('list').children[0].children[2].children.find(item => item.textContent === '编辑');
+  await edit().emit('click'); assert.equal(Number(dom.field('internalPort').value), 32001); assert.match(dom.role('auto-port-status').textContent, /保留已分配/);
+  await ui.controller.load(); await dom.root.emit('click', dom.action('cancel')); await edit().emit('click'); assert.equal(writes.length, 1);
+  dom.field('upstreamPort').value = '3002'; await dom.field('upstreamPort').emit('input');
+  assert.equal(Number(dom.field('internalPort').value), 32001); assert.equal(dom.field('domesticPort').value, '3002');
+  dom.field('domesticPort').value = '3002'; await dom.field('domesticPort').emit('input');
+  dom.field('upstreamPort').value = '3003'; await dom.field('upstreamPort').emit('input'); assert.equal(dom.field('domesticPort').value, '3002');
+  await dom.root.emit('click', dom.action('auto-internal')); assert.equal(dom.field('internalPort').value, ''); assert.equal(writes.length, 1);
+  await dom.role('editor').emit('submit'); assert.equal(writes.length, 2); assert.equal(writes[1].services[0].internalPort, null);
+  assert.equal(writes[1].services[0].domesticPort, 3002); assert.equal(writes[1].services[0].upstream.port, 3003);
+});
+
+test('older runtime keeps manual maintenance available and refuses null before any PUT', async t => {
+  const dom = domFixture(), writes = [];
+  const ui = mountServices(dom.root, { session: { authenticated: true, canManage: true }, pollInterval: 60000,
+    request: async (_path, options) => { if (options.method === 'GET') return snapshot(); writes.push(clone(options.body)); return { taskId: 'manual', revision: 1 }; } });
+  t.after(() => ui.destroy()); await ui.ready; await dom.root.emit('click', dom.action('add'));
+  assert.equal(dom.role('auto-port-upgrade').hidden, false); assert.equal(dom.role('advanced').open, true); assert.equal(dom.action('auto-internal').disabled, true);
+  dom.field('name').value = '手动维护'; dom.field('internalPort').value = '13001'; await dom.field('internalPort').emit('input');
+  dom.field('upstreamPort').value = '3001'; await dom.field('upstreamPort').emit('input');
+  await dom.role('editor').emit('submit'); assert.equal(writes[0].services[0].internalPort, 13001); assert.equal(writes[0].services[0].domesticPort, 3001);
+  const rejectedWrites = [], model = createServicesController({ request: async (_path, options) => { if (options.method === 'GET') return snapshot(); rejectedWrites.push(options.body); } });
+  await model.load(); model.setServices([{ ...newService('unsupported-auto', { autoInternalPort: true }), name: '不支持的自动请求' }]);
+  assert.equal(await model.save(), false); assert.equal(rejectedWrites.length, 0); assert.match(model.state.error, /高级设置.*更新网关组件/);
+});
+
+test('normal editor contains only name, business port and scope before its advanced disclosure', async () => {
+  const source = await readFile(new URL('../ui/services/services.js', import.meta.url), 'utf8');
+  const form = source.slice(source.indexOf('<form class="sv-form"'), source.indexOf('<details class="sv-advanced"'));
+  assert.deepEqual([...form.matchAll(/name="([^"]+)"/g)].map(match => match[1]), ['name', 'upstreamPort', 'access']);
 });
 
 test('mounted list renders server-controlled text safely and read-only accounts cannot edit', async t => {

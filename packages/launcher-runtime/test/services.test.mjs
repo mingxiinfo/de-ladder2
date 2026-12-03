@@ -9,6 +9,7 @@ import { createServer,createConnection } from 'node:net';
 import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ensurePki } from '../src/pki.mjs';
 import { ServiceGateway,gatewayBindFailure } from '../src/service-gateway.mjs';
@@ -106,16 +107,16 @@ for(const businessHost of ['0.0.0.0','127.0.0.1'])test(`HTTP business bound to $
  assert.equal(gateway.status().listeners[0].port,applied.internalPort);
 });
 
-async function managerFixture(t,mode='normal'){
+async function managerFixture(t,mode='normal',dependencies={}){
  const p=profile(),runtime={profile:p};const files=new Map();let remoteRevision=0,remoteGeneration=null,applies=0,gatewayFailure=null;
- const manager=await createServiceManager(runtime,{directory:async()=>'/fixture',read:async path=>structuredClone(files.get(path)||null),write:async(path,value)=>{
+ const io={directory:async()=>'/fixture',read:async path=>structuredClone(files.get(path)||null),write:async(path,value)=>{
   files.set(path,structuredClone(value));if(path.endsWith('gateway-desired.json'))files.set(join('/fixture','gateway-status.json'),{deploymentId:p.deploymentId,requestId:value.requestId,generation:value.generation,phase:gatewayFailure?'failed':'ready',...(gatewayFailure?{error:gatewayFailure}:{}),checkedAt:new Date().toISOString()});
  },delay:async()=>{},remote:async(_runtime,request)=>{
   if(request.kind==='services.status')return {status:'status',capability:'services-v1',revision:remoteRevision,generation:remoteGeneration};
   if(request.kind==='services.plan')return {status:'planned'};applies++;
   if(mode==='reject')return {status:'rolled-back'};
   remoteRevision=request.revision;remoteGeneration=request.generation;return {status:mode==='lost-response'?'unknown':'applied'};
- }});t.after(()=>manager.close());return {manager,files,applies:()=>applies,failGateway(error){gatewayFailure=error;}};
+ },...dependencies};const manager=await createServiceManager(runtime,io);t.after(()=>manager.close());return {manager,files,runtime,io,applies:()=>applies,failGateway(error){gatewayFailure=error;}};
 }
 async function finished(manager,id){for(let i=0;i<100;i++){const task=manager.task(id);if(['completed','failed'].includes(task.status))return task;await delay(5);}throw new Error('Task did not settle');}
 test('service manager is idempotent, checks revision, and reconciles a lost Domestic success reply',async t=>{
@@ -148,4 +149,70 @@ test('local maintenance token cannot bypass public BFF authorization by a forwar
  const runtime={profile:base,secrets:{opsToken:'a'.repeat(40)}},req={socket:{remoteAddress:'127.0.0.1'},headers:{host:'203.0.113.10','x-qp-native-console-key':'a'.repeat(40)}};
  assert.equal(isNativeConsoleRequest(req,runtime),true);
  for(const changed of [{...req,socket:{remoteAddress:'10.203.0.1'}},{...req,headers:{...req.headers,origin:'https://203.0.113.10'}},{...req,headers:{...req.headers,cookie:'browser-session'}}])assert.equal(isNativeConsoleRequest(changed,runtime),false);
+});
+
+test('auto requests allocate once before persistence, replay their resolved task, and reads never reallocate',async t=>{
+ let allocations=0;
+ const fixture=await managerFixture(t,'normal',{allocate:async(p,requested,options)=>{
+  allocations++;assert.equal(requested[0].internalPort,null);assert.equal(requested[0].domesticPort,3001);assert.deepEqual(options.appliedServices,[]);
+  return validateServiceRules(p,requested.map(item=>({...item,internalPort:41001})));
+ }});
+ const services=[{...rule(),internalPort:null,domesticPort:null,access:'public',upstream:{host:'localhost',port:3001,scheme:'http'}}];
+ const input={expectedRevision:0,requestId:'request-auto-first',services};
+ const accepted=await fixture.manager.put(input);assert.equal((await finished(fixture.manager,input.requestId)).status,'completed');
+ const replay={services:[{...services[0],domesticPort:undefined,upstream:{...services[0].upstream,host:'127.0.0.1'}}],requestId:input.requestId,expectedRevision:0};
+ assert.deepEqual(await fixture.manager.put(replay),accepted);assert.equal(allocations,1);assert.equal(fixture.applies(),1);
+ for(let n=0;n<2;n++){
+  const snapshot=await fixture.manager.get();assert.equal(snapshot.capabilities.autoInternalPort,true);
+  assert.equal(snapshot.services[0].internalPort,41001);assert.equal(snapshot.appliedServices[0].internalPort,41001);assert.equal(snapshot.services[0].domesticPort,3001);
+ }
+ for(const record of fixture.files.values())if(record.services)assert.ok(record.services.every(item=>Number.isInteger(item.internalPort)));
+ assert.equal(allocations,1);
+ await assert.rejects(fixture.manager.put({...input,services:[{...services[0],internalPort:41001}]}),{code:'SERVICE_REQUEST_CONFLICT'});
+ assert.equal(allocations,1);
+ await fixture.manager.close();const reopened=await createServiceManager(fixture.runtime,fixture.io);t.after(()=>reopened.close());
+ assert.deepEqual(await reopened.put(replay),accepted);assert.equal((await reopened.get()).services[0].internalPort,41001);
+ assert.equal(allocations,1);assert.equal(fixture.applies(),1);
+});
+
+test('allocation failure accepts no task, writes no desired rules and performs no Domestic mutation',async t=>{
+ const fixture=await managerFixture(t,'normal',{allocate:async()=>{throw Object.assign(new Error('Internal 隧道地址尚未就绪。'),{code:'SERVICE_BIND_EADDRNOTAVAIL',status:422});}});
+ await assert.rejects(fixture.manager.put({expectedRevision:0,requestId:'request-auto-unavailable',services:[{...rule(),internalPort:null}]}),{code:'SERVICE_BIND_EADDRNOTAVAIL'});
+ const snapshot=await fixture.manager.get();assert.equal(snapshot.revision,0);assert.deepEqual(snapshot.services,[]);assert.equal(snapshot.task,null);assert.equal(fixture.applies(),0);
+ assert.deepEqual(fixture.files.get(join('/fixture','gateway-desired.json')).services,[]);
+});
+
+test('a probe-to-apply bind race fails visibly without reallocating or publishing',async t=>{
+ let allocations=0;
+ const fixture=await managerFixture(t,'normal',{allocate:async(p,requested)=>{allocations++;return validateServiceRules(p,requested.map(item=>({...item,internalPort:41001})));}});
+ const error=gatewayBindFailure('EADDRINUSE',rule(41001));fixture.failGateway({code:error.code,message:error.message});
+ const input={expectedRevision:0,requestId:'request-auto-race',services:[{...rule(),internalPort:null,access:'public'}]};
+ const accepted=await fixture.manager.put(input),failed=await finished(fixture.manager,input.requestId);
+ assert.equal(failed.status,'failed');assert.equal(failed.error.code,'SERVICE_BIND_EADDRINUSE');assert.equal(failed.services[0].internalPort,41001);
+ const status=await fixture.manager.get();assert.deepEqual(status.appliedServices,[]);assert.equal(status.appliedRevision,0);assert.equal(fixture.applies(),0);
+ assert.deepEqual(await fixture.manager.put(input),accepted);assert.equal(allocations,1);
+});
+
+test('an existing numeric task from a pre-auto release remains replayable without allocation',async t=>{
+ let allocations=0;
+ const fixture=await managerFixture(t,'normal',{allocate:async(p,requested)=>{allocations++;return validateServiceRules(p,requested);}});
+ const oldInput={services:[{...rule(),domesticPort:undefined}],requestId:'request-before-auto',expectedRevision:0};
+ const accepted=await fixture.manager.put({...oldInput,services:[{...rule()}]});await finished(fixture.manager,oldInput.requestId);await fixture.manager.close();
+ const stored=fixture.files.get(join('/fixture','services.json'));
+ stored.tasks[0].requestHash=createHash('sha256').update(JSON.stringify({...oldInput,services:validateServiceRules(fixture.runtime.profile,[rule()])})).digest('hex');
+ const reopened=await createServiceManager(fixture.runtime,fixture.io);t.after(()=>reopened.close());
+ assert.deepEqual(await reopened.put(oldInput),accepted);assert.equal(allocations,1);assert.equal(fixture.applies(),1);
+ assert.equal((await reopened.get()).services[0].domesticPort,rule().internalPort);
+});
+
+test('legacy numeric replay precedes new Domestic defaults even when the business port is reserved on Domestic',async t=>{
+ const fixture=await managerFixture(t),oldRule={...rule(20000),access:'public',upstream:{host:'127.0.0.1',port:base.domestic.ssh.port,scheme:'http'}};
+ const oldInput={services:[{...oldRule,domesticPort:undefined}],requestId:'request-legacy-default',expectedRevision:0};
+ const accepted=await fixture.manager.put({...oldInput,services:[oldRule]});assert.equal((await finished(fixture.manager,oldInput.requestId)).status,'completed');await fixture.manager.close();
+ const stored=fixture.files.get(join('/fixture','services.json'));
+ stored.tasks[0].requestHash=createHash('sha256').update(JSON.stringify({...oldInput,services:validateServiceRules(fixture.runtime.profile,[oldRule])})).digest('hex');
+ const reopened=await createServiceManager(fixture.runtime,fixture.io);t.after(()=>reopened.close());
+ assert.deepEqual(await reopened.put(oldInput),accepted);assert.equal(fixture.applies(),1);
+ assert.equal((await reopened.get()).services[0].domesticPort,20000);
+ await assert.rejects(reopened.put({...oldInput,requestId:'request-new-reserved',expectedRevision:1}),{code:'SERVICE_RULE_INVALID'});
 });

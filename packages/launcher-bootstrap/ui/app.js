@@ -85,6 +85,7 @@ function elevationPrompt(purpose = 'installation') {
   }
   return 'QP Tunnel 需要管理员权限来' + action + '，请在 Windows 弹窗中允许。'
     + '\n授权后会校验并启动组件。'
+    + (purpose === 'administration' ? '\n本次授权用于读取和管理已保存配置；已有转发持续运行，重新打开无需重新应用。' : '')
     + (program ? '\n' + program : '');
 }
 async function ensureElevation({ purpose = 'installation' } = {}) {
@@ -573,7 +574,7 @@ function update() {
   $('#reveal-admin-token').disabled = locked || !hasRuntimeReference();
   $('#reveal-admin-token').textContent = adminTokenLoading ? '正在读取…' : '授权查看';
   $('#load-local-services').disabled = locked || localServicesLoading || !hasRuntimeReference();
-  $('#load-local-services').textContent = localServicesLoading ? '正在连接…' : elevationStatus()?.available && !elevationStatus()?.elevated ? '授权并打开服务管理' : '打开服务管理';
+  $('#load-local-services').textContent = localServicesLoading ? '正在读取配置…' : elevationStatus()?.available && !elevationStatus()?.elevated ? '授权读取服务配置' : '读取服务配置';
   if (!hasRuntimeReference()) $('#local-services-status').textContent = '请先准备并启动本机服务，再管理转发端口。';
   $('#load-admin-account').disabled = locked || adminLoading || !hasRuntimeReference();
   $('#load-admin-account').textContent = adminLoading ? '正在读取…' : elevationStatus()?.available && !elevationStatus()?.elevated ? '授权读取账号' : '读取账号信息';

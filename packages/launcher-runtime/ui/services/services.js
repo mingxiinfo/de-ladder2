@@ -14,11 +14,11 @@ export function serviceFingerprint(service) {
 }
 const sameServices = (left, right) => left.length === right.length && left.every((item, index) => serviceFingerprint(item) === serviceFingerprint(right[index]));
 
-export function newService(id = globalThis.crypto.randomUUID()) {
-  return { id, name: '', protocol: 'http', upstream: { host: '127.0.0.1', port: 8080, scheme: 'http' }, internalPort: 18080, domesticPort: 18080, access: 'h2i', enabled: true };
+export function newService(id = globalThis.crypto.randomUUID(), { autoInternalPort = false } = {}) {
+  return { id, name: '', protocol: 'http', upstream: { host: '127.0.0.1', port: 8080, scheme: 'http' }, internalPort: autoInternalPort ? null : 18080, domesticPort: 8080, access: 'h2i', enabled: true };
 }
 
-export function validateService(service, services = []) {
+export function validateService(service, services = [], { autoInternalPort = false } = {}) {
   const errors = [];
   if (!service.name.trim() || service.name.length > 80) errors.push('请输入 1–80 字的服务名称。');
   if (!['http', 'tcp', 'udp'].includes(service.protocol)) errors.push('请选择支持的协议。');
@@ -26,12 +26,13 @@ export function validateService(service, services = []) {
   if (!['127.0.0.1', 'localhost', '::1'].includes(host)) errors.push('目标地址需为 127.0.0.1、localhost 或 ::1。');
   if (service.protocol === 'http' && !['http', 'https'].includes(service.upstream.scheme)) errors.push('请选择业务自身使用的 HTTP 或 HTTPS。');
   for (const [name, value] of [['目标端口', service.upstream.port], ['Internal 端口', service.internalPort], ['Domestic 端口', service.domesticPort]]) {
+    if (name === 'Internal 端口' && value === null && autoInternalPort) continue;
     if (!Number.isInteger(value) || value < 1 || value > 65535) errors.push(`${name}需为 1–65535 的整数。`);
   }
   if (!['h2i', 'public'].includes(service.access)) errors.push('请选择访问范围。');
   const transport = service.protocol === 'udp' ? 'udp' : 'tcp';
   const others = services.filter(item => item.id !== service.id && item.enabled && (item.protocol === 'udp' ? 'udp' : 'tcp') === transport);
-  if (service.enabled && others.some(item => item.internalPort === service.internalPort)) errors.push('Internal 端口已被另一条启用的服务使用。');
+  if (service.enabled && service.internalPort !== null && others.some(item => item.internalPort === service.internalPort)) errors.push('Internal 端口已被另一条启用的服务使用。');
   if (service.enabled && service.access === 'public' && others.some(item => item.access === 'public' && item.domesticPort === service.domesticPort)) errors.push('Domestic 端口已被另一条启用的公网服务使用。');
   return errors;
 }
@@ -94,6 +95,9 @@ export function createServicesController({ request, onChange = () => {}, makeReq
   }
   async function save() {
     if (!state.snapshot || state.saving || active() || state.conflict) return false;
+    if (state.snapshot.capabilities?.autoInternalPort !== true && state.draft.some(item => item.internalPort === null)) {
+      state.error = '当前后台不支持自动选择中转端口。请在 Internal 高级设置中更新网关组件，或在服务高级设置中填写端口。'; emit(); return false;
+    }
     pendingRequest ??= { expectedRevision: state.snapshot.revision, requestId: makeRequestId(), services: copy(state.draft) };
     state.saving = true; state.error = ''; state.notice = ''; emit();
     try {
@@ -149,7 +153,7 @@ export function mountServices(root, options = {}) {
   const browser = options.request ? null : createBrowserTransport();
   const request = options.request ?? browser.request;
   const sessionProvider = options.session ?? browser?.session ?? { authenticated: true, canManage: true };
-  let session = null, editorId = null, editorOpen = false, domesticLinked = true, destroyed = false, timer = null;
+  let session = null, editorId = null, editorOpen = false, domesticLinked = true, internalAutomatic = false, destroyed = false, timer = null;
   const expandedFailures = new Set();
   const node = (tag, className, text) => { const element = doc.createElement(tag); if (className) element.className = className; if (text !== undefined) element.textContent = String(text); return element; };
   root.innerHTML = `<section class="sv-app">
@@ -159,17 +163,21 @@ export function mountServices(root, options = {}) {
     <div class="sv-alert" role="alert" data-role="task-failure" hidden><strong data-role="task-failure-title">服务变更未完成</strong><p data-role="task-failure-message"></p><p class="sv-failure-help">请按上述原因处理后再应用；实际生效配置以“已应用版本”和当前生效记录为准。</p></div>
     <p class="sv-notice" role="status" data-role="notice" hidden></p>
     <form class="sv-form" data-role="editor" hidden><div class="sv-form-heading"><h2 data-role="editor-title">新增服务</h2><button class="sv-button sv-button-quiet" type="button" data-action="cancel">取消</button></div>
-      <div class="sv-fields">
-        <label class="sv-field sv-wide"><span>服务名称</span><input name="name" required maxlength="80" placeholder="例如：项目工作台" autocomplete="off"></label>
-        <label class="sv-field"><span>协议</span><select name="protocol"><option value="http">网页 · HTTPS / WebSocket</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>
+      <div class="sv-fields sv-basic-fields">
+        <label class="sv-field"><span>服务名称</span><input name="name" required maxlength="80" placeholder="例如：项目工作台" autocomplete="off"></label>
         <label class="sv-field"><span>目标业务端口</span><input name="upstreamPort" type="number" required min="1" max="65535" step="1" inputmode="numeric"><small>保持业务现有端口，不修改业务监听</small></label>
-        <label class="sv-field"><span>Internal 转发端口</span><input name="internalPort" type="number" required min="1" max="65535" step="1" inputmode="numeric"><small>网关在隧道地址上监听，需可用端口</small></label>
-        <label class="sv-field"><span>Domestic 对应端口</span><input name="domesticPort" type="number" required min="1" max="65535" step="1" inputmode="numeric"><small>默认跟随 Internal，也可单独保留原端口</small></label>
-        <label class="sv-field sv-wide"><span>访问范围</span><select name="access"><option value="h2i">仅 H2I · 已接入的客户端</option><option value="public">公网 · 无需接入 H2I</option></select></label>
+        <label class="sv-field"><span>访问范围</span><select name="access"><option value="h2i">仅 H2I · 已接入的客户端</option><option value="public">公网 · 无需接入 H2I</option></select></label>
       </div>
-      <p class="sv-port-note" role="status" data-role="port-note" hidden>业务若监听全部地址（0.0.0.0 或 ::），请为 Internal 另选空闲端口，避免与业务占用冲突，无需修改业务。IPv4 目标仍填 127.0.0.1；Domestic 端口可单独保留。仅监听本机回环地址的业务可以使用同端口。</p>
+      <p class="sv-route-preview" role="status" data-role="route-preview"></p>
+      <p class="sv-port-note" data-role="auto-port-upgrade" hidden>当前后台不支持自动选择中转端口。请在 Internal 的“高级设置 → 更新网关组件”中升级；也可展开下方高级设置，手动维护端口。</p>
       <p class="sv-public-note" data-role="public-note" hidden>此服务将允许公网访问。请确认业务自身具有所需的登录与权限控制，并放行 Domestic 对应端口；网关不会代替业务登录。</p>
-      <details class="sv-advanced"><summary>目标地址与业务协议</summary><div class="sv-fields"><label class="sv-field sv-wide"><span>本机目标地址</span><input name="upstreamHost" required autocomplete="off" spellcheck="false"><small>仅 127.0.0.1、localhost 或 ::1</small></label><label class="sv-field" data-role="scheme-field"><span>业务自身协议</span><select name="scheme"><option value="http">HTTP</option><option value="https">HTTPS</option></select><small>网页对外统一使用 HTTPS</small></label></div></details>
+      <details class="sv-advanced" data-role="advanced"><summary>高级设置 · 协议与转发端口</summary><div class="sv-fields">
+        <label class="sv-field"><span>协议</span><select name="protocol"><option value="http">网页 · HTTPS / WebSocket</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>
+        <label class="sv-field"><span>Internal 中转端口</span><input name="internalPort" type="number" min="1" max="65535" step="1" inputmode="numeric" placeholder="自动选择空闲端口"><small data-role="auto-port-status"></small><button class="sv-button sv-button-quiet" type="button" data-action="auto-internal">自动选择</button></label>
+        <label class="sv-field"><span>Domestic 公网端口</span><input name="domesticPort" type="number" required min="1" max="65535" step="1" inputmode="numeric"><small data-role="domestic-port-hint">默认跟随业务端口，可独立修改</small></label>
+        <label class="sv-field sv-wide"><span>本机目标地址</span><input name="upstreamHost" required autocomplete="off" spellcheck="false"><small>仅 127.0.0.1、localhost 或 ::1</small></label><label class="sv-field" data-role="scheme-field"><span>业务自身协议</span><select name="scheme"><option value="http">HTTP</option><option value="https">HTTPS</option></select><small>网页对外统一使用 HTTPS</small></label></div>
+        <p class="sv-port-note" role="status" data-role="port-note" hidden>业务若监听全部地址（0.0.0.0 或 ::），请为 Internal 另选空闲端口，避免与业务占用冲突，无需修改业务。IPv4 目标仍填 127.0.0.1；Domestic 端口可单独保留。仅监听本机回环地址的业务可以使用同端口。</p>
+      </details>
       <p class="sv-form-error" role="alert" data-role="form-error" hidden></p>
       <footer class="sv-form-footer"><label class="sv-check"><input name="enabled" type="checkbox">启用此服务</label><div class="sv-actions"><button class="sv-button" type="button" data-action="cancel">取消</button><button class="sv-button sv-button-primary" type="submit" data-role="form-save">保存并应用</button></div></footer>
     </form>
@@ -190,6 +198,7 @@ export function mountServices(root, options = {}) {
   const controller = createServicesController({ request, onChange: render, makeRequestId: options.makeRequestId });
   const button = (label, handler, { disabled = false, danger = false } = {}) => { const item = node('button', `sv-button sv-button-quiet${danger ? ' sv-button-danger' : ''}`, label); item.type = 'button'; item.disabled = disabled; item.addEventListener('click', handler); return item; };
   function blocked() { const state = controller.state; return !canManage() || session.needsReauthentication === true || !state.snapshot || state.loading || state.saving || controller.active() || state.conflict || state.uncertain || state.authError; }
+  function supportsAutomaticPort() { return controller.state.snapshot?.capabilities?.autoInternalPort === true; }
   function render(state) {
     if (destroyed) return;
     const snapshot = state.snapshot, task = snapshot?.task, failed = FAILED.has(task?.status);
@@ -228,7 +237,7 @@ export function mountServices(root, options = {}) {
       const row = node('article', 'sv-service'); row.dataset.serviceId = service.id; row.dataset.removed = String(removed);
       const title = node('div'), titleRow = node('div', 'sv-title-row'), badge = node('span', 'sv-tag', status.label); badge.dataset.kind = status.kind;
       titleRow.append(node('h3', '', service.name), badge); title.append(titleRow, node('p', 'sv-route', `${service.protocol.toUpperCase()} · ${service.upstream.host}:${service.upstream.port}`));
-      title.append(node('p', 'sv-muted', service.access === 'public' ? `Domestic :${service.domesticPort} → Internal :${service.internalPort}` : `Internal :${service.internalPort} · Domestic :${service.domesticPort} 预留，未公网监听`));
+      title.append(node('p', 'sv-muted', service.access === 'public' ? `Domestic :${service.domesticPort} → Internal ${service.internalPort === null ? '自动分配中' : ':' + service.internalPort}` : `Internal ${service.internalPort === null ? '自动分配中' : ':' + service.internalPort} · Domestic :${service.domesticPort} 预留，未公网监听`));
       const applied = snapshot?.appliedServices.find(item => item.id === service.id);
       if (applied && serviceFingerprint(service) !== serviceFingerprint(applied)) title.append(node('p', 'sv-muted sv-applied-route', `当前生效：${applied.access === 'public' ? '公网' : '仅 H2I'} · ${applied.enabled ? '启用' : '停用'} · :${applied.domesticPort} → :${applied.internalPort} → ${applied.upstream.host}:${applied.upstream.port}`));
       const access = node('div'), scope = node('span', 'sv-tag', service.access === 'public' ? '公网访问' : '仅 H2I'); scope.dataset.kind = service.access;
@@ -259,6 +268,7 @@ export function mountServices(root, options = {}) {
       if (event.stage) meta.append(node('span', '', event.stage));
       row.append(meta, node('p', '', typeof event.message === 'string' ? event.message : '状态已更新')); get('log').append(row);
     }
+    if (editorOpen) editorVisibility();
   }
   function editorVisibility() {
     get('public-note').hidden = field('access').value !== 'public';
@@ -266,17 +276,28 @@ export function mountServices(root, options = {}) {
     get('public-note').textContent = (field('protocol').value === 'http' ? '网页公网入口使用 HTTPS（含 WebSocket），即使本机业务使用 HTTP；请用 https://公网地址:Domestic端口/ 访问。' : '此服务将允许公网访问。')
       + '请确认业务自身具有所需的登录与权限控制，并放行 Domestic 对应端口；网关不会代替业务登录。';
     const upstream = Number(field('upstreamPort').value), internal = Number(field('internalPort').value);
-    get('port-note').hidden = !Number.isInteger(upstream) || upstream < 1 || upstream > 65535 || upstream !== internal;
+    get('port-note').hidden = internalAutomatic || !Number.isInteger(upstream) || upstream < 1 || upstream > 65535 || upstream !== internal;
+    get('auto-port-upgrade').hidden = supportsAutomaticPort();
+    action('auto-internal').disabled = !supportsAutomaticPort() || blocked();
+    field('internalPort').required = !internalAutomatic;
+    field('internalPort').placeholder = supportsAutomaticPort() ? '自动选择空闲端口' : '请手动填写可用端口';
+    const assigned = controller.state.snapshot?.services.find(item => item.id === editorId)?.internalPort;
+    get('auto-port-status').textContent = internalAutomatic ? '保存时自动选择可用中转端口，业务保持原样。' : assigned === internal ? '保留已分配端口；点击“自动选择”并保存才会重新选择。' : '使用指定的中转端口，保存时核验。';
+    get('domestic-port-hint').textContent = domesticLinked ? '跟随业务端口，可独立修改' : '已单独指定，不随业务端口变化';
+    const host = field('upstreamHost').value.trim(), target = `${host.includes(':') ? '[' + host + ']' : host}:${field('upstreamPort').value || '待填写'}`;
+    const publicHost = controller.state.snapshot?.ports?.publicHost || '公网地址', protocol = field('protocol').value;
+    get('route-preview').textContent = (field('access').value === 'public' ? protocol === 'http' ? `公网 https://${publicHost}:${field('domesticPort').value || '待填写'}/` : `公网 ${protocol.toUpperCase()} ${publicHost}:${field('domesticPort').value || '待填写'}` : '仅 H2I 客户端') + ` → 本机业务 ${target}`;
   }
   function openEditor(value) {
-    const service = value ? copy(value) : newService(options.makeRequestId?.());
-    editorId = service.id; editorOpen = true; domesticLinked = service.internalPort === service.domesticPort;
+    const service = value ? copy(value) : newService(options.makeRequestId?.(), { autoInternalPort: supportsAutomaticPort() });
+    editorId = service.id; editorOpen = true; domesticLinked = service.upstream.port === service.domesticPort; internalAutomatic = service.internalPort === null && supportsAutomaticPort();
     get('editor-title').textContent = value ? '编辑服务' : '新增服务';
-    for (const name of ['name', 'protocol', 'internalPort', 'domesticPort', 'access']) field(name).value = service[name];
+    for (const name of ['name', 'protocol', 'internalPort', 'domesticPort', 'access']) field(name).value = service[name] ?? '';
     field('upstreamPort').value = service.upstream.port; field('upstreamHost').value = service.upstream.host; field('scheme').value = service.upstream.scheme ?? 'http'; field('enabled').checked = service.enabled;
     const protocols = controller.state.snapshot?.capabilities?.protocols ?? [];
     for (const option of field('protocol').options) option.disabled = !protocols.includes(option.value);
     if (!protocols.includes(field('protocol').value) && !value && protocols.length) field('protocol').value = protocols[0];
+    get('advanced').open = !supportsAutomaticPort();
     get('form-error').hidden = true; get('editor').hidden = false; editorVisibility(); field('name').focus();
   }
   function closeEditor() { editorOpen = false; editorId = null; get('editor').hidden = true; }
@@ -292,6 +313,7 @@ export function mountServices(root, options = {}) {
     switch (target.dataset.action) {
       case 'add': openEditor(); break;
       case 'cancel': closeEditor(); break;
+      case 'auto-internal': if (supportsAutomaticPort() && !blocked()) { internalAutomatic = true; field('internalPort').value = ''; editorVisibility(); } break;
       case 'refresh': if (!canManage()) await refreshSession(); else await controller.load(); break;
       case 'session': await refreshSession(); break;
       case 'save': if (await controller.save()) closeEditor(); break;
@@ -299,16 +321,17 @@ export function mountServices(root, options = {}) {
     }
   };
   root.addEventListener('click', onClick);
-  field('internalPort').addEventListener('input', () => { if (domesticLinked) field('domesticPort').value = field('internalPort').value; editorVisibility(); });
-  field('domesticPort').addEventListener('input', () => { domesticLinked = field('domesticPort').value === field('internalPort').value; });
-  field('upstreamPort').addEventListener('input', editorVisibility);
+  field('internalPort').addEventListener('input', () => { internalAutomatic = field('internalPort').value === '' && supportsAutomaticPort(); editorVisibility(); });
+  field('domesticPort').addEventListener('input', () => { domesticLinked = false; editorVisibility(); });
+  field('upstreamPort').addEventListener('input', () => { if (domesticLinked) field('domesticPort').value = field('upstreamPort').value; editorVisibility(); });
+  field('upstreamHost').addEventListener('input', editorVisibility);
   field('access').addEventListener('change', editorVisibility); field('protocol').addEventListener('change', editorVisibility);
   get('editor').addEventListener('submit', async event => {
     event.preventDefault(); if (!editorOpen || blocked()) return;
     const service = { id: editorId, name: field('name').value.trim(), protocol: field('protocol').value,
       upstream: { host: field('upstreamHost').value.trim(), port: Number(field('upstreamPort').value), ...(field('protocol').value === 'http' ? { scheme: field('scheme').value } : {}) },
-      internalPort: Number(field('internalPort').value), domesticPort: Number(field('domesticPort').value), access: field('access').value, enabled: field('enabled').checked };
-    const errors = validateService(service, controller.state.draft);
+      internalPort: internalAutomatic ? null : Number(field('internalPort').value), domesticPort: Number(field('domesticPort').value), access: field('access').value, enabled: field('enabled').checked };
+    const errors = validateService(service, controller.state.draft, { autoInternalPort: supportsAutomaticPort() });
     if (!(controller.state.snapshot?.capabilities?.protocols ?? []).includes(service.protocol)) errors.push('当前运行时尚不支持所选协议。');
     get('form-error').hidden = !errors.length; get('form-error').textContent = errors.join('\n'); if (errors.length) return;
     const exists = controller.state.draft.some(item => item.id === service.id);
