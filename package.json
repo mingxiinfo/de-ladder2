@@ -13,6 +13,7 @@
     "desktop:bundle": "node packages/launcher-desktop/scripts/dev.mjs --prepare-bundle",
     "core:build": "node packages/launcher-bootstrap/scripts/build-core.mjs",
     "connect:setup": "npm --prefix packages/h2i-client-adapter ci --ignore-scripts",
+    "connect:prepare": "npm run setup:desktop && npm run connect:setup",
     "connect:build": "node packages/h2i-client-adapter/scripts/build-engines.mjs",
     "connect:dev": "node packages/h2i-client-adapter/scripts/dev.mjs",
     "connect:pack": "node packages/h2i-client-adapter/scripts/package-client.mjs --dir",

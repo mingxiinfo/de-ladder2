@@ -27,12 +27,15 @@ de-llaaddddeerr 的第二层：**Launcher v2、可选部署形态与多机运行
 
 Node.js `22.12+`。Internal 与 Connect 使用同一份本仓 Core 公共模块；首次安装依赖和准备平台引擎可能联网，成品运行不从 npm 临时下载引擎。
 
+**Windows 提交、Mac 拉取源码运行 Connect：** 在 Mac 的仓库根目录首次执行 `npm run connect:prepare`，再执行 `npm run connect:dev`。日常退出 Connect 后 `git pull --ff-only`，再运行 `connect:dev`；依赖清单或锁文件变化时重跑 `connect:prepare`。启动自动构建公共模块，并按本机架构下载、校验网络组件；无需同步 Windows 的 `dist/`、`.state/` 或 `node_modules/`。`verify-kit.mjs` 仅属于另行生成的 ZIP 验收材料，Git 源码流程不使用它。完整步骤和版本核对见 [docs/61](docs/61.git-sync-and-connect-development.md)。
+
 ```sh
 npm run setup                 # Internal 运行依赖
 npm run core:build            # 本仓 Core/Identity 独立制品；需 pnpm
 npm run setup:desktop         # 当前系统 Electron
 npm run desktop:dev           # QP Tunnel Internal 源码开发
 npm run connect:setup         # Connect 固定构建依赖
+npm run connect:prepare       # Connect 首次准备：当前系统 Electron + 固定构建依赖
 npm run connect:build         # 本仓客户端公共模块
 npm run engines:prepare       # 当前平台 WireGuard 资源，固定摘要
 npm run connect:dev           # QP Tunnel Connect 源码开发

@@ -66,8 +66,11 @@
 | 58 | [统一设备入口、中心目录与插件路线](58.device-directory-and-plugin-roadmap.md) | v1 市场只读审计、设备订阅、集群/SaaS、SSH 必装组件、轻量包与远控选型建议 |
 | 59 | [真实联网验收与 Mac 内置工具](59.real-network-acceptance-and-mac-tools.md) | 真实现场预检、revision 17 升级计划、保留 IP 的验收范围、免 Homebrew 组件与 Mac 配合步骤 |
 | 60 | [Sonoma 内核锁兼容与 Windows 授权超时](60.macos-sonoma-lock-and-windows-authorization.md) | macOS 14.4.1 无 lockf 的兼容修正、实际内核锁检查、Windows 授权预算与晚到响应、现场错误来源核对 |
+| 61 | [Git 同步与 Connect 本机开发](61.git-sync-and-connect-development.md) | Windows 提交/Mac 拉取、connect:prepare 依赖准备、自动本机构建、源码与 ZIP 验收材料区别 |
 
 目标用户、使用流程和发布前优先级先读 [55](55.qp-tunnel-1.0-users-and-release-quality.md)。
+
+通过 Git 在 Windows 与 Mac 间同步源码，先读 [61](61.git-sync-and-connect-development.md)；当前现场升级与 Mac 兼容检查结果见 [60](60.macos-sonoma-lock-and-windows-authorization.md)。
 
 v1.0 发布说明候选稿见 [57](57.qp-tunnel-v1.0-release-notes.md)，统一设备与插件路线设计见 [58](58.device-directory-and-plugin-roadmap.md)。发布说明不代表所有平台和现场项目已验收，设计也不等于已经提供中央目录或插件安装功能。
 

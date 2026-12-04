@@ -15,9 +15,10 @@
 clone 本仓即可开发和打包，不需要旧 v1 目录。使用 Node.js `22.12+`，从仓库根目录先安装当前平台依赖：
 
 ```sh
-npm run setup:desktop
-npm run connect:setup
+npm run connect:prepare
 ```
+
+这是 `setup:desktop` 与 `connect:setup` 的组合入口。通过 Windows Git 提交、Mac Git 拉取开发时，在 Mac 首次安装或依赖清单/锁文件变化后运行一次；普通源码更新只需先退出 Connect、`git pull --ff-only`，然后 `npm run connect:dev`。两台机器用 `git rev-parse --short HEAD` 核对提交；完整流程见 [docs/61](../../docs/61.git-sync-and-connect-development.md)。Git 源码无需 `verify-kit.mjs`，该文件只属于独立 ZIP 验收材料。
 
 日常使用三条命令：
 
