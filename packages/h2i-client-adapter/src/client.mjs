@@ -1,6 +1,7 @@
 import { randomUUID,randomBytes } from 'node:crypto';
 import { createPinnedFetch } from './transport.mjs';
 import { checkedSnapshot,applyWithLauncherEngine } from './engine.mjs';
+import { createDiagnosticTracker,freshNetworkEvidence,networkStepIds } from './diagnostics.mjs';
 
 function applications(values) {
   if(!Array.isArray(values))return [];
@@ -12,23 +13,41 @@ function applications(values) {
 export function createNativeH2iClient({imported,core,wireguard,fetchImpl=createPinnedFetch(imported),now=Date.now}) {
   for(const name of ['createLauncherClient','createLauncherNetworkSession','routePlanFromSnapshot'])if(typeof core?.[name]!=='function')throw new Error(`Launcher core export is missing: ${name}`);
   const api=core.createLauncherClient({baseUrl:imported.profile.config.bootstrapApiBaseUrl,fetchImpl});
-  let auth=null,session=null,network=null,access=null,busy=false,monitor=null,lastRenewed=0,sessionPlatform=process.platform;
-  const state=()=>({deploymentId:imported.profile.deploymentId,authenticated:!!auth&&auth.expiresAt>now(),userId:auth?.userId??null,
-    access:access?{...access,applications:access.applications.map(value=>({...value}))}:null,network:network?{...network.evidence}:null,leasePending:!!session,busy});
-  const active=()=>{if(!auth||auth.expiresAt<=now())throw new Error('A current local account login is required');return auth;};
+  const diagnostics=createDiagnosticTracker(now);
+  let auth=null,session=null,network=null,access=null,busy=false,monitor=null,lastRenewed=0,sessionPlatform=process.platform,sessionError=null;
+  const invalidate=message=>{auth=null;access=null;sessionError=message;diagnostics.set('account','failed',message,'重新登录；如权限被撤销，请联系此部署管理员。');if(network)network.evidence={...network.evidence,connected:false};};
+  const expire=()=>{if(auth&&auth.expiresAt<=now())invalidate('登录已过期，请重新登录。');};
+  const state=()=>{expire();const evidence=network?structuredClone(network.evidence):null;
+    if(evidence&&!freshNetworkEvidence(evidence,now())){evidence.connected=false;evidence.stale=true;}
+    return {deploymentId:imported.profile.deploymentId,authenticated:!!auth,userId:auth?.userId??null,sessionError,
+      access:access?{...access,applications:access.applications.map(value=>({...value}))}:null,network:evidence,leasePending:!!session,busy,
+      diagnostics:diagnostics.snapshot({network:network?.evidence,busy,authenticated:!!auth})};};
+  const failed=(id,error)=>{if(error.networkEvidence){for(const key of networkStepIds)if(!error.networkEvidence.steps?.some(item=>item.id===key))diagnostics.set(key,'unknown','本轮检查未完成此阶段。','处理前面的失败项后重新检查。');diagnostics.evidence(error.networkEvidence);}diagnostics.fail(error.diagnosticStage??id,error);};
+  const active=()=>{expire();if(!auth)throw Object.assign(new Error('A current local account login is required'),{status:401});return auth;};
   async function json(path,{body,authorization=true,capability}={}) {
     const headers={'content-type':'application/json'};
     if(authorization)headers.authorization=`Bearer ${active().token}`;
     if(capability)headers['x-mx-lease-capability']=capability;
     const response=await fetchImpl(new URL(path,imported.profile.config.bootstrapApiBaseUrl).href,{method:body===undefined?'GET':'POST',headers,...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error'});
+    if(response.ok||[401,403].includes(response.status))diagnostics.set('identity','passed','已从配置的 HTTPS 公网入口取得响应。','公网身份入口可响应；内网连接仍需以下各项检查。');
     if(!response.ok)throw Object.assign(new Error(`Native H2I request failed (${response.status})`),{status:response.status});
     return response.json();
   }
   async function refreshAccess(device) {
-    const current=active(),result=await json('/internal/v1/mincave/session',{body:device?{device}:{}});
-    if(result.allowed!==true||result.userId!==current.userId||result.authProvider!=='local-password'||!['admin','employee'].includes(result.role))throw new Error('The QPJoy session does not match the authenticated local user');
-    access={allowed:true,userId:result.userId,role:result.role,canManage:result.canManage===true,applications:applications(result.applications)};
-    return state();
+    try {
+      const current=active(),result=await json('/internal/v1/mincave/session',{body:device?{device}:{}});
+      if(result.allowed!==true||result.userId!==current.userId||result.authProvider!=='local-password'||!['admin','employee'].includes(result.role))throw Object.assign(new Error('The QPJoy session does not match the authenticated local user'),{status:403});
+      access={allowed:true,userId:result.userId,role:result.role,canManage:result.canManage===true,applications:applications(result.applications)};
+      diagnostics.set('account','passed','已核对当前账号身份与 H2I 访问权限。','内网访问权限已确认，继续检查网络连接。');
+      return state();
+    } catch(error) {
+      // Only this full H2I session check establishes revoked account access.
+      // A 403 from an individual resource must not log out the whole account.
+      if(error.status===401||error.status===403)invalidate(error.status===401?'登录已失效，请重新登录。':'当前账号的 H2I 访问权限已失效，请联系管理员后重新登录。');
+      else failed('identity',error);
+      error.diagnosticStage=error.status===401||error.status===403?'account':'identity';
+      throw error;
+    }
   }
   async function releaseLease() {
     if(!session)return;
@@ -48,12 +67,19 @@ export function createNativeH2iClient({imported,core,wireguard,fetchImpl=createP
   }
   const client={
     state,
+    reportPreparation(status,error){if(status==='failed')diagnostics.fail('preparation',error);else diagnostics.set('preparation',status,
+      status==='passed'?'本机网络组件准备完成，连接时仍会核对资源所有权。':status==='pending'?'正在准备本机网络组件并等待系统授权。':undefined);return state();},
+    reportApplication(status,error){if(status==='failed')diagnostics.set('application','failed','应用页面未能打开。','核对前面的网络检查；请管理员检查该应用服务、地址和端口。');
+      else diagnostics.set('application',status==='passed'?'unknown':status,status==='passed'?'应用页面已打开，业务功能仍需自行验证。':'正在打开当前账号已获授权的应用。');return state();},
     async login(account,password,{device}={}) {
       if(busy||network||session)throw new Error('Disconnect the previous network session before changing accounts');
       if(typeof account!=='string'||!account.trim()||typeof password!=='string'||!password)throw new Error('Account and password are required');
-      busy=true;auth=null;access=null;
+      busy=true;auth=null;access=null;sessionError=null;
+      diagnostics.resetAccount();diagnostics.set('identity','pending','正在连接配置的 HTTPS 身份入口。');diagnostics.set('account','pending','正在验证账号与 H2I 访问权限。');
+      let loginStage='identity';
       try {
         const response=await json('/internal/v1/sdk/oauth/token',{authorization:false,body:{grant_type:'password',appId:'mx-h2i',audience:'mx-sdk',scope:'auth.read',username:account.trim(),password}});
+        loginStage='account';
         const token=response?.token,userId=token?.principal?.kind==='user'?token.principal.userId:null;
         const expiresAt=Date.parse(token?.expires_at);
         if(typeof token?.access_token!=='string'||!token.access_token||token.token_type!=='Bearer'||token.auth_provider!=='local-password'
@@ -61,7 +87,8 @@ export function createNativeH2iClient({imported,core,wireguard,fetchImpl=createP
           ||!Number.isFinite(expiresAt)||expiresAt<=now())throw new Error('The SDK did not return a valid local user token');
         auth={token:token.access_token,userId,expiresAt};
         await refreshAccess(device);
-      } catch(error){auth=null;access=null;throw error;}finally{busy=false;password='';}
+      } catch(error){auth=null;access=null;failed([401,403].includes(error.status)?'account':loginStage,error);
+        if(loginStage==='identity'&&![401,403].includes(error.status))diagnostics.set('account','blocked','身份入口尚未验证，无法检查账号授权。');throw error;}finally{busy=false;password='';}
       return state();
     },
     refreshAccess,
@@ -71,39 +98,56 @@ export function createNativeH2iClient({imported,core,wireguard,fetchImpl=createP
       const current=active();
       if(!installation?.installId||!installation?.deviceId||!installation?.keyPair)throw new Error('Use the existing Launcher installation identity and key pair');
       busy=true;
+      diagnostics.resetNetwork({keepPreparation:true});diagnostics.set('lease','pending','正在申请并核对本设备的网络租约。');
+      let connectStage='lease';
       try {
         sessionPlatform=installation.platform??process.platform;
         session=await core.createLauncherNetworkSession(api,{productId:'mx-h2i',appId:'mx-h2i',mode:'standalone',identityKind:'user',leaseProfile:'employee',
           userId:current.userId,accessToken:current.token,installId:installation.installId,deviceId:installation.deviceId,keyPair:installation.keyPair,
           newLeaseCapability:`mxlc1.${randomBytes(32).toString('base64url')}`,deviceLabel:installation.deviceLabel,platform:installation.platform,requestId:randomUUID(),requestedBy:'native-h2i-client'});
         if(session?.lease?.userId!==current.userId)throw new Error('The network lease belongs to another user');
+        if(session.lease.status!=='active'||!Number.isFinite(Date.parse(session.lease.expiresAt))||Date.parse(session.lease.expiresAt)<=now())throw new Error('The network lease is not active or has expired');
         checkedSnapshot(imported,session,core);
+        diagnostics.set('lease','passed','租约身份、地址与允许路由已通过此部署的范围校验。','连接期间会按现有机制续期；身份变化时将断开。');
+        connectStage='domestic';diagnostics.set('domestic','pending','正在等待 Domestic 应用本设备的连接配置。');
         const synchronized=await json(`/internal/v1/launcher-network/leases/${encodeURIComponent(session.lease.leaseId)}/domestic-peer/sync`,
           {body:{requestedBy:'native-h2i-client'},capability:session.lease.capability});
         if(synchronized.domesticPeerSync?.status!=='passed'||synchronized.domesticPeerSync?.execution!=='executed')throw new Error('The Domestic peer generation has not been applied');
-        network=await applyWithLauncherEngine({imported,session,core,wireguard,context,...engineOptions});
+        diagnostics.set('domestic','passed','Domestic 已确认执行本次设备配置同步。','此项记录配置同步结果；实际连通性以近期握手为准。');
+        connectStage='preparation';diagnostics.set('preparation','pending','正在核对本机网络组件和资源所有权。');
+        network=await applyWithLauncherEngine({imported,session,core,wireguard,context,...engineOptions,now});
+        diagnostics.set('preparation','passed','本机网络组件与资源所有权检查通过。','正常断开时将撤除本次拥有的隧道和 DNS 规则。');diagnostics.evidence(network.evidence);
         lastRenewed=now();
         monitor=setInterval(()=>{if(!busy&&network)void client.refreshNetwork().catch(()=>{});},10000);monitor.unref?.();
-      } catch(error){if(typeof error.recovery==='function')network={stop:error.recovery,evidence:{connected:false,cleanupPending:true}};try{await releaseLease();}catch{}throw error;}finally{busy=false;}
+      } catch(error){if(connectStage==='preparation'&&error.diagnosticStage&&error.diagnosticStage!=='preparation')diagnostics.set('preparation','passed','本机网络组件与资源所有权检查通过。');
+        failed(connectStage,error);if(typeof error.recovery==='function')network={stop:error.recovery,evidence:{...error.networkEvidence,connected:false,cleanupPending:true,checkedAt:new Date(now()).toISOString()}};
+        // Keep the remote lease while local cleanup is unconfirmed so retries retain ownership.
+        if(!network)try{await releaseLease();}catch{}throw error;}finally{busy=false;}
       return state();
     },
     async disconnect() {
       if(busy)throw new Error('Wait for the current network operation to finish');busy=true;
       clearInterval(monitor);monitor=null;
-      try{if(network){await network.stop();network=null;}await releaseLease();}finally{busy=false;}
+      try{if(network){try{await network.stop();network=null;}catch(error){network.evidence={...network.evidence,connected:false,cleanupPending:true,checkedAt:new Date(now()).toISOString()};
+          diagnostics.set('tunnel','failed','本机隧道或 DNS 规则的清理未获确认。','请重试断开；完成清理前不要切换设备或删除资源归属记录。');throw error;}}
+        try{await releaseLease();}catch(error){failed('lease',error);throw error;}diagnostics.resetNetwork();}finally{busy=false;}
       return state();
     },
     async refreshNetwork(){
-      if(busy||!network)return state();busy=true;
-      try{await refreshAccess();await renewLease();if(network.check)network.evidence=await network.check();}
-      catch(error){if(network)network.evidence={...network.evidence,connected:false,checkedAt:new Date().toISOString()};
+      if(busy||!network||network.evidence.cleanupPending)return state();busy=true;
+      let refreshStage='identity';
+      try{await refreshAccess();refreshStage='lease';await renewLease();if(session)diagnostics.set('lease','passed','当前租约仍在有效期内，身份与本次连接一致。','按现有机制续期；身份变化时会停止连接。');
+        refreshStage='tunnel';if(network.check){network.evidence=await network.check();diagnostics.evidence(network.evidence);}}
+      catch(error){if(refreshStage!=='identity'||error.status!==401&&error.status!==403)failed(refreshStage,error);
+        if(network)network.evidence={...network.evidence,...error.networkEvidence,connected:false};
+        if(!error.networkEvidence)for(const id of networkStepIds)diagnostics.set(id,'unknown','本轮检查未到达此阶段，保留的历史结果不能证明当前连接。','处理前面的失败项后重新检查。');
         if(error.status===401||error.status===403||error.code==='native_lease_changed'||!auth||auth.expiresAt<=now()||Date.parse(session?.lease?.expiresAt)<=now()){
           clearInterval(monitor);monitor=null;
-          try{await network.stop();network=null;await releaseLease();}catch(cleanup){if(network)network.evidence={connected:false,cleanupPending:true};throw cleanup;}
+          try{await network.stop();network=null;await releaseLease();}catch(cleanup){if(network){network.evidence={...network.evidence,connected:false,cleanupPending:true,checkedAt:new Date(now()).toISOString()};diagnostics.set('tunnel','failed','授权失效后的本机网络清理未获确认。','请重试断开，完成清理后再登录。');}throw cleanup;}
         }throw error;
       }finally{busy=false;}return state();
     },
-    async logout() {if(busy)throw new Error('Wait for the current network operation to finish');try{await this.disconnect();}finally{auth=null;access=null;}return state();},
+    async logout() {if(busy)throw new Error('Wait for the current network operation to finish');try{await this.disconnect();}finally{auth=null;access=null;sessionError=null;diagnostics.resetAccount();}return state();},
     async close() {
       if(busy)throw new Error('Wait for the current network operation to finish');
       try{await this.logout();fetchImpl.close?.();return {closed:true,remoteReleasePending:false};}

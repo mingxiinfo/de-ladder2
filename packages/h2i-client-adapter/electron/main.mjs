@@ -9,6 +9,8 @@ import { installElectronProfileTrust,applicationTrustOrigin } from '../src/trans
 import { createWindowsNetworkHost } from '../src/windows-host.mjs';
 import { createMacNetworkHost } from '../src/macos-host.mjs';
 import { clientRuntimeMode,prepareClientUserData } from '../src/runtime-mode.mjs';
+import { createConnectionStore } from '../src/connection-store.mjs';
+import { clearOwnedApplicationSessions } from '../src/application-sessions.mjs';
 
 const directory=dirname(fileURLToPath(import.meta.url));
 const runtimeMode=clientRuntimeMode({packaged:app.isPackaged,args:process.argv.slice(1)});
@@ -30,11 +32,12 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
   window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   window.webContents.on('will-navigate',event=>event.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
-  const applicationWindows=new Set(),trustedSessions=new Map();
+  const applicationWindows=new Set(),trustedSessions=new Map();let applicationEpoch=0;
+  async function onConnectionChanged(){applicationEpoch++;await clearOwnedApplicationSessions(applicationWindows,trustedSessions);}
   async function openApplication(application,imported){
     const url=new URL(application.url);
     if(!['https:','http:'].includes(url.protocol)||url.username||url.password)throw new Error('不支持的应用地址。');
-    const sessionKey=createHash('sha256').update(`${imported.profileId}|${url.origin}`).digest('hex');
+    const sessionKey=createHash('sha256').update(`${applicationEpoch}|${imported.profileId}|${url.origin}`).digest('hex');
     let appSession=trustedSessions.get(sessionKey);
     if(!appSession){appSession=session.fromPartition(`native-h2i-${sessionKey}`);
       const approvedApplicationOrigin=applicationTrustOrigin(imported,url.href);
@@ -46,8 +49,11 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     child.webContents.on('will-navigate',(event,next)=>{try{if(new URL(next).origin!==url.origin)event.preventDefault();}catch{event.preventDefault();}});
     applicationWindows.add(child);child.on('closed',()=>applicationWindows.delete(child));await child.loadURL(url.href);
   }
-  const networkHost=process.platform==='darwin'?createMacNetworkHost({core,userDataDir:join(app.getPath('userData'),'native-network')}):createWindowsNetworkHost({core,wireguard,wireguardCore});
-  const bridge=registerNativeH2iBridge({ipcMain,window,dialog,pageUrl,core,wireguard,networkHost,openApplication});
+  const macTarget=`darwin-${process.arch}`;
+  const macToolsDirectory=app.isPackaged?join(process.resourcesPath,'wireguard',macTarget):join(directory,'../../..','.state/client-network-resources',macTarget,'electron-plugin/packages/wireguard-engines',macTarget,'resources/wireguard',macTarget);
+  const networkHost=process.platform==='darwin'?createMacNetworkHost({core,userDataDir:join(app.getPath('userData'),'native-network'),bundledToolsDirectory:macToolsDirectory,arch:process.arch}):createWindowsNetworkHost({core,wireguard,wireguardCore});
+  const connectionStore=createConnectionStore({directory:app.getPath('userData')});
+  const bridge=registerNativeH2iBridge({ipcMain,window,dialog,pageUrl,core,wireguard,networkHost,openApplication,connectionStore,onConnectionChanged});
   let quitting=false,closing=false;
   window.on('close',event=>{if(quitting)return;event.preventDefault();if(closing)return;closing=true;
     void bridge.close().then(async result=>{if(result?.remoteReleasePending)await dialog.showMessageBox(window,{type:'info',message:'本机隧道与 DNS 已清理',detail:'远端暂不可达，租约释放尚未确认。客户端将退出；服务端租约仍按原授权和有效期管理。'});quitting=true;for(const child of applicationWindows)child.destroy();window.destroy();app.quit();})

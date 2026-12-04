@@ -180,12 +180,14 @@ function renderNginx(profile, tls, upstream) {
   const location = (match, method, health = false) => [`    location ${match} {`, ...(method ? [`        if ($request_method != ${method}) { return 405; }`] : []), ...proxy.map(line => `        ${health && line.startsWith('proxy_pass ') ? line.replace(/;$/, '/healthz;') : line}`), '    }'];
   return ['# Managed by qpjoy launcher-bootstrap. Public allowlist; Identity authenticates admin access.', 'server {', `    listen ${publicUrl.port || 443} ssl;`, `    server_name ${publicUrl.hostname};`,
     `    ssl_certificate "${tls.certificateFile}";`, `    ssl_certificate_key "${tls.privateKeyFile}";`, '    ssl_protocols TLSv1.2 TLSv1.3;', '    client_max_body_size 10m;',
+    `    error_page 497 =308 ${publicUrl.origin}$request_uri;`,
     ...['= /identity', '^~ /identity/', '= /admin', '^~ /admin/', '^~ /auth/admin/', '^~ /admin-api/'].flatMap(match => location(match)),
     ...['/bootstrap-healthz', '/internal-healthz'].flatMap(route => location(`= ${route}`, 'GET', true)),
     ...location('~ ^/internal/v1/launcher-network/products/[A-Za-z0-9._-]+$', 'GET'),
     ...['/internal/v1/sdk/oauth/token', '/internal/v1/launcher-network/enrollments', '/internal/v1/launcher-network/snapshots'].flatMap(route => location(`= ${route}`, 'POST')),
     ...location('= /internal/v1/mincave/session', 'POST'),
     ...location('= /internal/v1/mincave/devices', 'GET'),
+    ...location('= /native-pairing/exchange', 'POST'),
     ...location('~ ^/internal/v1/launcher-network/leases/[A-Za-z0-9._-]+/(release|domestic-peer/sync|internal-direct-peer/sync|domestic-relay/diagnostics)$', 'POST'),
     '    location = / { return 302 /admin/; }',
     '    location / { return 404; }', '}', ''].join('\n');
@@ -206,6 +208,7 @@ function firewall(profile, suffix, role, wg, lan) {
     const openvpn = network.site?.driver === 'openvpn', site = openvpn ? `qpo-${suffix}` : wg;
     chains.push({ table: 'filter', base: 'INPUT', name: `QPL${suffix}${short}IN`, rules: [
       `-p udp --dport ${network.endpoint.port} -j ACCEPT`, `-p tcp --dport ${new URL(access.publicBaseUrl).port || 443} -j ACCEPT`,
+      ...(access.tls.mode === 'letsencrypt' ? ['-p tcp --dport 80 -j ACCEPT'] : []),
       ...(openvpn ? [`-p ${network.site.transport} --dport ${network.site.port} -j ACCEPT`] : []),
       `-i ${site} -s ${network.internalAddress}/32 -j ACCEPT`, `-i ${wg} -j DROP`, ...(openvpn ? [`-i ${site} -j DROP`] : []),
     ] });

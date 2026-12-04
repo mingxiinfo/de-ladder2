@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { validateProfile } from '../../launcher-bootstrap/src/profile.mjs';
 import { serviceReservedPorts } from './service-rules.mjs';
+import { publicCertificatePaths } from './domestic-certificate.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const invalid = () => Object.assign(new Error('Domestic 服务控制器材料无效。'), { code: 'DOMESTIC_SERVICES_INVALID' });
@@ -18,6 +19,7 @@ export function renderDomesticServicesControl(input, controlFiles) {
     root, suffix, interface: iface, siteInterface: profile.network.site ? `qpo-${suffix}` : iface,
     internalAddress: profile.network.internalAddress, domesticAddress: profile.network.domesticAddress,
     publicHostname: url.hostname, publicHost: url.host, tlsName: `launcher.${profile.access.dns.zone}`,
+    publicCertificate: publicCertificatePaths(profile, root),
     reserved: serviceReservedPorts(profile), natPosition: existing.dnsForwarding ? 2 : 1, peerBaseHash: hash(peer.content), peerGate: { chain: existing.gateChain, forward: existing.forwardChain, comment: existing.gateComment } };
   return { capability: 'services-v1', restoreCommand: `/usr/bin/python3 -I -B ${root}/current/services-sync.py --restore`,
     files: [...controlFiles.map(file => file.name === 'peer-sync.py' ? { ...file, content: SERVICES_DISPATCHER } : { ...file }),
@@ -141,15 +143,19 @@ def render(p,services,generation):
     lines=['# QPJoy managed application services. Only explicit public services listen on Domestic.']
     if http: lines+=["map $http_upgrade $"+variable+" { default upgrade; '' close; }"]
     for s in http:
+        cert=p.get('publicCertificate',{'certificateFile':root+'/current/server.crt','privateKeyFile':root+'/current/server.key'})
         lines+=['server {','    listen '+str(s['domesticPort'])+' ssl;','    server_name '+p['publicHostname']+';',
-        '    ssl_certificate "'+root+'/current/server.crt";','    ssl_certificate_key "'+root+'/current/server.key";','    ssl_protocols TLSv1.2 TLSv1.3;',
-        '    location / {','        proxy_pass https://'+p['internalAddress']+':'+str(s['internalPort'])+';','        proxy_ssl_verify on;',
-        '        proxy_ssl_trusted_certificate "'+root+'/current/ca.crt";','        proxy_ssl_name "'+p['tlsName']+'";','        proxy_ssl_server_name on;',
-        '        proxy_http_version 1.1;','        proxy_set_header Upgrade $http_upgrade;','        proxy_set_header Connection $'+variable+';',
-        '        proxy_set_header Host "'+p['publicHost']+'";','        proxy_set_header X-Forwarded-Host "'+p['publicHostname']+':'+str(s['domesticPort'])+'";',
-        '        proxy_set_header X-Forwarded-Proto https;','        proxy_set_header X-Forwarded-For $remote_addr;','        proxy_set_header X-Real-IP $remote_addr;']
-        lines+=['        proxy_set_header '+header+' "";' for header in ['X-MX-Ops-Token','X-MX-Identity-Gateway','X-MX-Client-IP','Forwarded','X-QP-Service-ID','X-QP-Access']]
-        lines+=['        proxy_connect_timeout 10s;','        proxy_read_timeout 60s;','    }','}']
+        '    ssl_certificate "'+cert['certificateFile']+'";','    ssl_certificate_key "'+cert['privateKeyFile']+'";','    ssl_protocols TLSv1.2 TLSv1.3;',
+        '    error_page 497 = @plain_http;']
+        for location in ['/', '@plain_http']:
+            lines+=['    location '+location+' {','        proxy_pass https://'+p['internalAddress']+':'+str(s['internalPort'])+';','        proxy_ssl_verify on;',
+            '        proxy_ssl_trusted_certificate "'+root+'/current/ca.crt";','        proxy_ssl_name "'+p['tlsName']+'";','        proxy_ssl_server_name on;',
+            '        proxy_http_version 1.1;','        proxy_set_header Upgrade $http_upgrade;','        proxy_set_header Connection $'+variable+';',
+            '        proxy_set_header Host "'+p['publicHost']+'";','        proxy_set_header X-Forwarded-Host "'+p['publicHostname']+':'+str(s['domesticPort'])+'";',
+            '        proxy_set_header X-Forwarded-Proto '+('https' if location=='/' else 'http')+';','        proxy_set_header X-Forwarded-For $remote_addr;','        proxy_set_header X-Real-IP $remote_addr;']
+            lines+=['        proxy_set_header '+header+' "";' for header in ['X-MX-Ops-Token','X-MX-Identity-Gateway','X-MX-Client-IP','Forwarded','X-QP-Service-ID','X-QP-Access']]
+            lines+=['        proxy_connect_timeout 10s;','        proxy_read_timeout 60s;','    }']
+        lines+=['}']
     owner='qpjoy-services:'+p['deploymentId']+':'+generation;chains=[{'name':'QPS'+p['suffix']+role+generation[:8],'table':'nat' if role in ['PR','PO'] else 'filter','role':role,'owner':owner,'rules':[]} for role in ['IN','FW','PR','PO']]
     incoming,forward,pre,post=chains;site=p['siteInterface'];iface=p['interface'];address=p['internalAddress']
     incoming['rules']=[['-p','tcp','-m','tcp','--dport',str(s['domesticPort']),'-j','ACCEPT'] for s in http]
@@ -211,6 +217,16 @@ def switch(path,target):
     try: os.symlink(str(target),temp);os.replace(temp,path)
     finally:
         with contextlib.suppress(FileNotFoundError): os.unlink(temp)
+
+def state_target(state): return STATE/'releases'/(state['generation']+('-http-v2' if state.get('rendererVersion')==2 else ''))
+
+def render_state(p,state):
+    require(state.get('rendererVersion') in [None,2],'unknown-service-renderer')
+    config=render(p,state['services'],state['generation'])
+    if state.get('rendererVersion')!=2:
+        # Preserve the exact immutable v1 bytes until an administrator upgrades them.
+        config['nginx']=re.sub(r'    location @plain_http \{.*?\n    \}\n','',config['nginx'],flags=re.S).replace('    error_page 497 = @plain_http;\n','')
+    return config
 def load_state(p):
     raw=read(STATE/'state.json',True)
     if raw is None:
@@ -218,7 +234,7 @@ def load_state(p):
         return {'revision':0,'generation':None,'services':[]},None
     state=decode(raw);require(state['schemaVersion']==1 and state['deploymentId']==p['deploymentId'] and state['generation']==digest(state['services']))
     data={'schemaVersion':1,'kind':'services.apply','deploymentId':p['deploymentId'],'profileHash':p['profileHash'],'requestId':state['requestId'],'expectedRevision':state['revision']-1,'revision':state['revision'],'generation':state['generation'],'services':state['services']};validate(data,p)
-    config=render(p,state['services'],state['generation']);target=STATE/'releases'/state['generation'];directory(target)
+    config=render_state(p,state);target=state_target(state);directory(target)
     require(read(target/'nginx.conf')==config['nginx'].encode() and decode(read(target/'firewall.json'))==config['firewall'],'changed-service-release')
     require(read(target/'spec.json')==compact(state['services']).encode(),'changed-service-spec')
     trusted_link(STATE/'current',target);trusted_link(vhost(p),STATE/'current'/'nginx.conf')
@@ -264,7 +280,7 @@ def conflicts(p,data,old):
                 bounds=value.split(':');require(all(x.isdigit() for x in bounds),'unknown-foreign-nat-port')
                 require(not int(bounds[0])<=s['domesticPort']<=int(bounds[-1]),'public-port-conflict')
 def publish(data,config):
-    target=STATE/'releases'/data['generation']
+    target=state_target({**data,'rendererVersion':2})
     expected={'nginx.conf':config['nginx'].encode(),'firewall.json':compact(config['firewall']).encode(),'spec.json':compact(data['services']).encode()}
     if target.exists() or target.is_symlink():
         directory(target)
@@ -285,7 +301,7 @@ def accept(data):
     if data['kind']=='services.status':
         peer_gate(p)
         if old: check_hooks(old)
-        return response(p,data,'status',revision=state['revision'],generation=state['generation'],services=state['services'],capability='services-v1',task=decode(saved) if saved else None)
+        return response(p,data,'status',revision=state['revision'],generation=state['generation'],services=state['services'],capability='services-v1',publicHttp=not state['generation'] or state.get('rendererVersion')==2,task=decode(saved) if saved else None)
     read(ROOT/'deploy.lock');fd=os.open(ROOT/'deploy.lock',os.O_RDWR|os.O_NOFOLLOW)
     with os.fdopen(fd,'r+b') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);state,old=load_state(p);request_hash=digest(data);saved=read(task,True)
@@ -308,7 +324,7 @@ def accept(data):
         atomic(task,compact(record).encode());atomic(STATE/'pending.json',compact(record).encode());changed=False
         try:
             create_chains(config);changed=True
-            if old: trusted_link(STATE/'current',STATE/'releases'/state['generation'])
+            if old: trusted_link(STATE/'current',state_target(state))
             else: require(not (STATE/'current').exists() and not (STATE/'current').is_symlink());require(not vhost(p).exists() and not vhost(p).is_symlink())
             switch(STATE/'current',target)
             if not old: os.symlink(str(STATE/'current'/'nginx.conf'),vhost(p))
@@ -323,7 +339,7 @@ def accept(data):
                         if text and all('"nginx"' in line for line in text.splitlines()): ready=True;break
                         time.sleep(.1)
                     require(ready,'nginx-listener-missing')
-            new={'schemaVersion':1,'deploymentId':p['deploymentId'],'requestId':data['requestId'],'revision':data['revision'],'generation':data['generation'],'services':data['services']}
+            new={'schemaVersion':1,'deploymentId':p['deploymentId'],'requestId':data['requestId'],'revision':data['revision'],'generation':data['generation'],'services':data['services'],'rendererVersion':2}
             atomic(STATE/'state.json',compact(new).encode());record['status']='applied';atomic(task,compact(record).encode());os.unlink(STATE/'pending.json')
             return response(p,data,'applied',revision=data['revision'],generation=data['generation'])
         except Exception:
@@ -331,7 +347,7 @@ def accept(data):
             try:
                 detach(config)
                 if old:
-                    switch(STATE/'current',STATE/'releases'/state['generation']);detach(old);attach(p,old)
+                    switch(STATE/'current',state_target(state));detach(old);attach(p,old)
                 else:
                     if vhost(p).is_symlink(): trusted_link(vhost(p),STATE/'current'/'nginx.conf');os.unlink(vhost(p))
                     if (STATE/'current').is_symlink(): trusted_link(STATE/'current',target);os.unlink(STATE/'current')

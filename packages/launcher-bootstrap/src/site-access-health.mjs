@@ -21,7 +21,8 @@ const success = () => ({ status: 'healthy', checkedAt: new Date().toISOString(),
 // saved deployment; no request URL, path or executable comes from the browser.
 function target(config) {
   const profile = config.profile, origin = new URL(profile.access.publicBaseUrl);
-  const servername = `launcher.${profile.access.dns.zone}`;
+  const systemTrust = profile.access.tls?.mode === 'letsencrypt';
+  const servername = systemTrust ? origin.hostname : `launcher.${profile.access.dns.zone}`;
   const caFile = join(profile.internal.dataDir, 'secrets', 'pki', 'ca.crt');
   if (origin.protocol !== 'https:' || origin.username || origin.password || origin.search || origin.hash
       || !['', '/'].includes(origin.pathname) || isIP(profile.network.domesticAddress) !== 4
@@ -29,7 +30,7 @@ function target(config) {
       || !isAbsolute(profile.internal.dataDir) || !samePath(resolve(profile.internal.dataDir), profile.internal.dataDir)
       || typeof config.pki?.caFile !== 'string' || !samePath(resolve(config.pki.caFile), caFile)) throw new Error('Invalid target');
   return { hostname: profile.network.domesticAddress, port: Number(origin.port || 443), servername, host: origin.host, caFile,
-    fingerprint: config.pki.fingerprint };
+    fingerprint: config.pki.fingerprint, systemTrust };
 }
 
 async function deploymentCa(selected, signal) {
@@ -68,7 +69,7 @@ export async function probeSiteAccess(config, { signal, timeoutMs = 5000 } = {})
   signal?.addEventListener('abort', abort, { once: true });
   void (async () => {
     let ca;
-    try { ca = await deploymentCa(selected, controller.signal); }
+    try { if (!selected.systemTrust) ca = await deploymentCa(selected, controller.signal); }
     catch { if (!finished) finish(failure('SITE_ACCESS_CA_UNAVAILABLE')); return; }
     if (finished) return;
     try {

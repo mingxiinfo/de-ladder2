@@ -9,6 +9,7 @@ import { buildSshInvocation, findTool } from '../../launcher-bootstrap/src/prefl
 import { renderDomesticPeerControl, validateControlPublicKey } from './domestic-peer-control.mjs';
 import { renderOpenVpnSite } from './openvpn-site.mjs';
 import { renderDomesticServicesControl } from './domestic-services-controller.mjs';
+import { domesticCertificatePlan, publicCertificatePaths, certificateInstallScript } from './domestic-certificate.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const fail = (code, message) => Object.assign(new Error(message), { code });
@@ -31,13 +32,14 @@ export function prepareDomesticRelease(input, materials) {
       || JSON.stringify(network).length > 2 * 1024 * 1024) throw fail('INVALID_NETWORK', '必须提供本部署已渲染的网络材料。');
   const suffix = hash(profile.deploymentId).slice(0, 10), root = `/opt/qpjoy-launcher/${suffix}`;
   const current = `${root}/current`, hostname = new URL(profile.access.publicBaseUrl).hostname;
+  const certificate = domesticCertificatePlan(profile);
   const identityServerName = `launcher.${profile.access.dns.zone}`;
   const { certPem, keyPem, caPem } = certificates(materials, hostname, identityServerName);
   const keys = { domestic: pairFromConfig(network.domestic?.wireguard), internal: pairFromConfig(network.internal?.wireguard) };
   const h2iPeers = [...network.domestic.wireguard.matchAll(/\n# H2I ([A-Za-z0-9][A-Za-z0-9._-]{0,62})\n\[Peer\]\nPublicKey = ([A-Za-z0-9+/]{43}=)\nAllowedIPs = ([0-9.]+)\/32(?=\n)/g)]
     .map(match => ({ id: match[1], publicKey: match[2], address: match[3] }));
   const rebuilt = renderNetworkConfig(profile, { keys, h2iPeers, interfaces: network.interfaces,
-    tls: { certificateFile: `${current}/server.crt`, privateKeyFile: `${current}/server.key` },
+    tls: publicCertificatePaths(profile, root),
     upstreams: { identityProtocol: 'https', trustedCertificateFile: `${current}/ca.crt`, serverName: identityServerName } });
   for (const side of ['domestic', 'internal']) {
     if (network[side]?.wireguard !== rebuilt[side].wireguard) throw fail('INVALID_NETWORK', 'WireGuard 材料与 profile 或允许的 peer 模型不一致。');
@@ -57,9 +59,10 @@ export function prepareDomesticRelease(input, materials) {
   const networkStart = `#!/bin/sh\nset -eu\n/bin/sh '${current}/network-apply.sh'\nroute=$(ip -4 route show exact '${route}')\nif [ -n "$route" ]; then printf '%s\\n' "$route" | grep -Eq '^${route.replaceAll('.', '[.]')} dev ${iface}( |$)' || exit 1; fi\nip -4 route replace '${route}' dev '${iface}'\n`;
   const networkStop = `#!/bin/sh\nset -eu\nroute=$(ip -4 route show exact '${route}')\nif [ -n "$route" ]; then printf '%s\\n' "$route" | grep -Eq '^${route.replaceAll('.', '[.]')} dev ${iface}( |$)' || exit 1; ip -4 route del '${route}' dev '${iface}'; fi\n/bin/sh '${current}/network-remove.sh'\n`;
   const service = `[Unit]\nDescription=QPJoy ${suffix} owned relay firewall and route\nRequires=wg-quick@${iface}.service${siteDependency}\nAfter=network-online.target wg-quick@${iface}.service${siteDependency}\nBefore=nginx.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/sh ${current}/network-start.sh\nExecStop=/bin/sh ${current}/network-stop.sh\nTimeoutStartSec=60\nTimeoutStopSec=60\n[Install]\nWantedBy=multi-user.target\n`;
-  const contents = [rebuilt.domestic.wireguard, rebuilt.domestic.nginx, rebuilt.domestic.firewallApplyScript,
+  const contents = [rebuilt.domestic.wireguard, rebuilt.domestic.nginx + (certificate?.nginx ?? ''), rebuilt.domestic.firewallApplyScript,
     rebuilt.domestic.firewallRemoveScript, networkStart, networkStop, service, certPem, keyPem, caPem];
   const files = fileNames.map((name, index) => ({ name, content: contents[index], mode: name.endsWith('.sh') ? '0700' : '0600', sha256: hash(contents[index]) }));
+  if (certificate) files.push(...certificate.files.map(file => ({ ...file, sha256: hash(file.content) })));
   if (openvpn) {
     const content = `[Unit]\nDescription=QPJoy ${suffix} OpenVPN Internal backhaul\nAfter=network-online.target\nWants=network-online.target\nBefore=${unit}\n[Service]\nType=simple\nUser=root\nExecStart=/usr/sbin/openvpn --config ${current}/openvpn-server.conf\nRestart=on-failure\nRestartSec=3\nTimeoutStopSec=20\nNoNewPrivileges=true\nProtectSystem=strict\nProtectHome=true\nPrivateTmp=true\nReadWritePaths=${root}\nCapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW\n[Install]\nWantedBy=multi-user.target\n`;
     files.push(...[...openvpn.serverFiles, { name: 'openvpn.service', content, mode: '0600' }].map(file => ({ ...file, sha256: hash(file.content) })));
@@ -89,6 +92,7 @@ export function prepareDomesticRelease(input, materials) {
   const manifest = { schemaVersion: 1, deploymentId: profile.deploymentId, interface: iface,
     domesticAddress: profile.network.domesticAddress, clientSubnet: route,
     wireguardPort: profile.network.endpoint.port, publicPort: Number(new URL(profile.access.publicBaseUrl).port || 443), hostname,
+    ...(certificate ? { publicCertificate: { mode: 'letsencrypt', ...publicCertificatePaths(profile, root), unit: certificate.unit, email: certificate.email } } : {}),
     domesticPublicKey: keys.domestic.publicKey, internalPublicKey: keys.internal.publicKey,
     ...(openvpn ? { siteBackhaul: { driver: 'openvpn', interface: openvpn.names.serverInterface, unit: siteUnit,
       port: profile.network.site.port, transport: profile.network.site.transport,
@@ -376,6 +380,7 @@ def verify():
     auth['check_sshd'](policy, sys.argv[1], home)
     units = {e['unit']: str(current / 'network.service'), policy['watchdogUnit']: str(current / 'peer-watchdog.service')}
     if m.get('siteBackhaul'): units[m['siteBackhaul']['unit']] = str(current / 'openvpn.service')
+    if m.get('publicCertificate'): units[m['publicCertificate']['unit']+'.timer'] = str(current / 'certificate-renew.timer')
     for unit, target in units.items():
         fragment = command(['/usr/bin/systemctl', 'show', '-p', 'FragmentPath', '--value', unit])
         link = '/etc/systemd/system/' + unit
@@ -445,10 +450,12 @@ def verify():
     config = command(['/usr/sbin/nginx', '-T'])
     vhost = '/etc/nginx/conf.d/qpjoy-' + e['root'].split('/')[-1] + '.conf'
     if '# configuration file ' + vhost + ':' not in config and '# configuration file ' + str(current / 'nginx.conf') + ':' not in config: raise ValueError('missing-nginx-include')
-    context = ssl.create_default_context(cadata=peer['read_owned'](current / 'ca.crt'))
+    context = ssl.create_default_context() if m.get('publicCertificate') else ssl.create_default_context(cadata=peer['read_owned'](current / 'ca.crt'))
     with socket.create_connection(('127.0.0.1', m['publicPort']), timeout=5) as connection:
         with context.wrap_socket(connection, server_hostname=m['hostname']) as tls:
-            expected_cert = ssl.PEM_cert_to_DER_cert(peer['read_owned'](current / 'server.crt'))
+            certificate = pathlib.Path(m['publicCertificate']['certificateFile']).resolve() if m.get('publicCertificate') else current / 'server.crt'
+            # Public fullchain begins with the leaf and is validated against system roots above.
+            expected_cert = ssl.PEM_cert_to_DER_cert(peer['read_owned'](certificate).split('-----END CERTIFICATE-----')[0]+'-----END CERTIFICATE-----')
             if tls.getpeercert(binary_form=True) != expected_cert: raise ValueError('stale-nginx-certificate')
     return 0
 
@@ -460,6 +467,7 @@ sys.exit(status)`;
 function remoteScript(release) {
   const { root, releaseId, manifest: m, unit } = release;
   const site = m.siteBackhaul;
+  const certificate = m.publicCertificate ? domesticCertificatePlan({ deploymentId: release.deploymentId, access: { publicBaseUrl: `https://${m.hostname}${m.publicPort === 443 ? '' : `:${m.publicPort}`}`, tls: { mode: 'letsencrypt', email: m.publicCertificate.email } } }) : null;
   const uploads = [...release.files, { name: 'manifest.json', content: release.manifestText, mode: '0600', sha256: hash(release.manifestText) }];
   const sums = uploads.map(file => `${file.sha256}  ${file.name}`).join('\n') + '\n';
   const uploadText = [...uploads, { name: 'SHA256SUMS', content: sums, mode: '0600', sha256: hash(sums) }].map(file => `base64 -d > "$stage/${file.name}" <<'QPJOY_DATA'\n${Buffer.from(file.content).toString('base64')}\nQPJOY_DATA\nchmod ${file.mode} "$stage/${file.name}"\nprintf '%s  %s\\n' '${file.sha256}' "$stage/${file.name}" | sha256sum -c - >/dev/null`).join('\n');
@@ -477,6 +485,16 @@ unit='${unit}'
 wgunit='wg-quick@${m.interface}.service'
 ${site ? `siteunit='${site.unit}'\nsiteiface='${site.interface}'\nsiteunitfile='/etc/systemd/system/${site.unit}'\nsite_was_active=0\nsite_was_enabled=0` : ''}
 vhost='/etc/nginx/conf.d/qpjoy-${hash(release.deploymentId).slice(0, 10)}.conf'
+${certificate ? `acme_vhost='/etc/nginx/conf.d/qpjoy-${hash(release.deploymentId).slice(0, 10)}-acme-bootstrap.conf'
+acme_temporary=0
+acme_firewall=0
+acme_started_nginx=0
+cert_timer='${certificate.unit}.timer'
+cert_service='${certificate.unit}.service'
+cert_timer_file='/etc/systemd/system/${certificate.unit}.timer'
+cert_service_file='/etc/systemd/system/${certificate.unit}.service'
+cert_timer_was_active=0
+cert_timer_was_enabled=0` : ''}
 wgfile='/etc/wireguard/${m.interface}.conf'
 unitfile='/etc/systemd/system/${unit}'
 control=${m.control ? 1 : 0}
@@ -526,6 +544,15 @@ same_link() { [ -L "$1" ] && [ "$(readlink "$1")" = "$2" ]; }
 check_link() { if [ -e "$1" ] || [ -L "$1" ]; then [ -n "$old" ] && same_link "$1" "$2"; fi; }
 publish_link() { if [ ! -L "$1" ]; then ln -s "$2" "$1"; new_links="$new_links $1"; fi; }
 restore_enabled() { if [ "$2" = 1 ]; then systemctl enable "$1" >/dev/null 2>&1; else systemctl disable "$1" >/dev/null 2>&1; fi; }
+${certificate ? `remove_acme_bootstrap() {
+  if [ "$acme_firewall" = 1 ]; then iptables -w 5 -D INPUT -p tcp --dport 80 -m comment --comment "qpjoy-acme:$deployment" -j ACCEPT || return 1; acme_firewall=0; fi
+  if [ "$acme_temporary" = 1 ]; then
+    same_link "$acme_vhost" "$stage/acme-bootstrap.conf" || return 1
+    rm -f "$acme_vhost" || return 1
+    acme_temporary=0
+    nginx -t && systemctl reload nginx.service || return 1
+  fi
+}` : ''}
 ${wireGuardPublicationScript}
 ${failureDiagnosticsScript(release)}
 cleanup() {
@@ -535,7 +562,9 @@ cleanup() {
   if [ "$status" != 0 ]; then
     if [ "$phase" = activation ]; then collect_failure_diagnostics || true; fi
     ok=1
+    ${certificate ? 'remove_acme_bootstrap || ok=0' : ':'}
     if [ "$changed" = 1 ]; then
+      ${certificate ? 'systemctl stop "$cert_timer" >/dev/null 2>&1 || ok=0\n      systemctl disable "$cert_timer" >/dev/null 2>&1 || ok=0' : ':'}
       if [ "$control" = 1 ]; then
         systemctl stop "$controlunit" >/dev/null 2>&1
         systemctl disable "$controlunit" >/dev/null 2>&1
@@ -549,13 +578,14 @@ cleanup() {
       if [ -n "$old" ]; then ln -s "$old" "$root/.restore-$release" && mv -Tf "$root/.restore-$release" "$root/current" || ok=0; else rm -f "$root/current" || ok=0; fi
       restore_wg_config || ok=0
       systemctl disable "$unit" >/dev/null 2>&1
-      for link in $new_links; do case "$link" in "$vhost"|"$wgfile"|"$unitfile"|"$controlunitfile"|"$sudoersfile"${site ? '|"$siteunitfile"' : ''}) rm -f "$link" || ok=0;; *) ok=0;; esac; done
+      for link in $new_links; do case "$link" in "$vhost"|"$wgfile"|"$unitfile"|"$controlunitfile"|"$sudoersfile"${site ? '|"$siteunitfile"' : ''}${certificate ? '|"$cert_timer_file"|"$cert_service_file"' : ''}) rm -f "$link" || ok=0;; *) ok=0;; esac; done
       if [ -n "$old" ]; then
         publish_link "$unitfile" "$root/current/network.service" || ok=0
         if [ -f "$old/peer-watchdog.service" ]; then publish_link "$controlunitfile" "$root/current/peer-watchdog.service" || ok=0; fi
         ${site ? 'publish_link "$siteunitfile" "$root/current/openvpn.service" || ok=0' : ':'}
       fi
       systemctl daemon-reload >/dev/null 2>&1 || ok=0
+      ${certificate ? 'if [ "$cert_timer_was_active" = 1 ]; then systemctl start "$cert_timer" >/dev/null 2>&1 || ok=0; fi\n      if [ -n "$old" ] && [ -f "$old/certificate-renew.timer" ]; then restore_enabled "$cert_timer" "$cert_timer_was_enabled" || ok=0; fi' : ':'}
       if [ "$wg_was_active" = 1 ]; then systemctl start "$wgunit" >/dev/null 2>&1 || ok=0; fi
       ${site ? 'if [ "$site_was_active" = 1 ]; then systemctl start "$siteunit" >/dev/null 2>&1 || ok=0; fi' : ':'}
       if [ "$fw_was_active" = 1 ]; then systemctl start "$unit" >/dev/null 2>&1 || ok=0; fi
@@ -570,7 +600,7 @@ cleanup() {
       if [ "$nginx_was_active" = 1 ]; then nginx -t >/dev/null 2>&1 && systemctl reload nginx.service >/dev/null 2>&1 || ok=0; else systemctl stop nginx.service >/dev/null 2>&1 || ok=0; fi
       restore_enabled nginx.service "$nginx_was_enabled" || ok=0
       if [ "$ok" = 1 ]; then outcome=rolled-back; else outcome=rollback-failed; fi
-    elif [ "$packages_attempted" = 1 ] && [ "$nginx_was_active" = 0 ]; then
+    elif [ "$nginx_was_active" = 0 ] && { [ "$packages_attempted" = 1 ]${certificate ? ' || [ "$acme_started_nginx" = 1 ]' : ''}; }; then
       if command -v nginx >/dev/null 2>&1; then systemctl stop nginx.service >/dev/null 2>&1 || ok=0; restore_enabled nginx.service "$nginx_was_enabled" || ok=0; fi
       if [ "$ok" != 1 ]; then outcome=rollback-failed; fi
     fi
@@ -630,6 +660,15 @@ if [ -e "$root/services" ] || [ -L "$root/services" ]; then
   fi
 fi
 check_link "$vhost" "$root/current/nginx.conf"
+${certificate ? `check_link "$cert_timer_file" "$root/current/certificate-renew.timer"
+check_link "$cert_service_file" "$root/current/certificate-renew.service"
+for cert_unit in "$cert_timer" "$cert_service"; do
+  fragment=$(systemctl show -p FragmentPath --value "$cert_unit" 2>/dev/null || true)
+  [ -z "$fragment" ] || { [ -n "$old" ] && [ "$fragment" = "/etc/systemd/system/$cert_unit" ]; } || exit 2
+  [ -z "$(systemctl show -p DropInPaths --value "$cert_unit" 2>/dev/null || true)" ] || exit 2
+done
+systemctl is-active --quiet "$cert_timer" && cert_timer_was_active=1 || true
+systemctl is-enabled --quiet "$cert_timer" 2>/dev/null && cert_timer_was_enabled=1 || true` : ''}
 check_wg_config
 check_link "$unitfile" "$root/current/network.service"
 ${site ? `check_link "$siteunitfile" "$root/current/openvpn.service"
@@ -725,7 +764,7 @@ fi
 phase=packages
 reason=package-installation-failed
 missing=''
-for package in nginx wireguard-tools iptables iproute2 openssl ca-certificates ${m.control ? 'python3 sudo ipset' : ''}${site ? ' openvpn' : ''}; do dpkg-query -W -f='\${Status}' "$package" 2>/dev/null | grep -q '^install ok installed$' || missing="$missing $package"; done
+for package in nginx wireguard-tools iptables iproute2 openssl ca-certificates ${m.control ? 'python3 sudo ipset' : ''}${site ? ' openvpn' : ''}${certificate ? ' certbot python3' : ''}; do dpkg-query -W -f='\${Status}' "$package" 2>/dev/null | grep -q '^install ok installed$' || missing="$missing $package"; done
 if [ -n "$missing" ]; then
   packages_attempted=1
   DEBIAN_FRONTEND=noninteractive apt-get -q update > "$stage/apt.log" 2>&1
@@ -736,6 +775,7 @@ check_ports
 reason=tls-validation-failed
 openssl verify -CAfile "$stage/ca.crt" -purpose sslserver ${isIP(m.hostname) ? '-verify_ip' : '-verify_hostname'} '${m.hostname}' "$stage/server.crt" >/dev/null 2>&1
 for directory in /etc /etc/nginx /etc/nginx/conf.d /etc/wireguard /etc/systemd /etc/systemd/system; do safe_dir "$directory"; done
+${certificateInstallScript(certificate)}
 ${m.control ? `sync_directory='/etc/wireguard/qpjoy-${hash(release.deploymentId).slice(0, 10)}'
 if [ ! -e "$sync_directory" ] && [ ! -L "$sync_directory" ]; then
   mkdir -m 700 "$sync_directory"
@@ -779,6 +819,7 @@ mv -Tf "$root/.current-$release" "$root/current"
 publish_link "$vhost" "$root/current/nginx.conf"
 publish_wg_config
 publish_link "$unitfile" "$root/current/network.service"
+${certificate ? 'publish_link "$cert_timer_file" "$root/current/certificate-renew.timer"\npublish_link "$cert_service_file" "$root/current/certificate-renew.service"' : ''}
 ${site ? 'publish_link "$siteunitfile" "$root/current/openvpn.service"' : ''}
 if [ "$control" = 1 ]; then
   publish_link "$controlunitfile" "$root/current/peer-watchdog.service"
@@ -800,7 +841,8 @@ diagnostic_stage=peer-controller-start
 if [ "$control" = 1 ]; then systemctl start "$controlunit"; systemctl enable "$controlunit" >/dev/null 2>&1; systemctl is-active --quiet "$controlunit"; fi
 systemctl enable "$wgunit" "$unit" nginx.service >/dev/null 2>&1
 diagnostic_stage=nginx-start
-if [ "$nginx_was_active" = 1 ]; then systemctl reload nginx.service; else systemctl start nginx.service; fi
+if systemctl is-active --quiet nginx.service; then systemctl reload nginx.service; else systemctl start nginx.service; fi
+${certificate ? 'systemctl enable "$cert_timer" >/dev/null 2>&1\nsystemctl start "$cert_timer"\nsystemctl is-active --quiet "$cert_timer"' : ''}
 diagnostic_stage=service-verification
 systemctl is-active --quiet "$wgunit" && systemctl is-active --quiet "$unit" && systemctl is-active --quiet nginx.service || exit 2
 [ "$(wg show "$iface" public-key)" = '${m.domesticPublicKey}' ]

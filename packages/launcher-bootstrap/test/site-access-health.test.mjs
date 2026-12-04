@@ -55,6 +55,17 @@ test('real TLS round trip uses deployment CA, fixed tunnel target, SNI, Host and
   assert.ok(Number.isFinite(Date.parse(result.checkedAt)));
 });
 
+test('public certificate probes use the public SNI and system trust, never silently trust the deployment CA', async t => {
+  let requests = 0;
+  const { config, server } = await fixture(t, (_req, res) => { requests++; res.end('ok'); });
+  config.profile.access.publicBaseUrl = `https://launcher.lab.internal:${server.address().port}`;
+  config.profile.access.tls = { mode: 'letsencrypt' };
+  const result = await probeSiteAccess(config);
+  assert.equal(result.code, 'SITE_ACCESS_TLS'); assert.equal(requests, 0);
+  config.profile.access.tls.mode = 'private-ca';
+  assert.equal((await probeSiteAccess(config)).status, 'healthy'); assert.equal(requests, 1);
+});
+
 test('HTTP error, redirect, wrong or oversized body never passes and never leaks response text', async t => {
   let mode = 'error', requests = 0;
   const { config } = await fixture(t, (_req, res) => {

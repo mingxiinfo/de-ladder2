@@ -51,7 +51,7 @@ test('fixed transport preserves safe revision errors and never relays arbitrary 
   await assert.rejects(response({ message: secrets.opsToken }), error => !error.message.includes(secrets.opsToken));
 });
 
-async function fixture(t, { domesticResult, localFailure, configFailure } = {}) {
+async function fixture(t, { domesticResult, entryResult, localFailure, configFailure } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'native-admin-test-')), profile = structuredClone(example);
   profile.internal.dataDir = join(directory, 'runtime');
   const state = new BootstrapState(directory); await state.initialize(); await state.saveProfile(profile, 0);
@@ -70,7 +70,8 @@ async function fixture(t, { domesticResult, localFailure, configFailure } = {}) 
       assert.equal(owned, config); calls.reset.push({ ...input }); heldInputs.push(input);
       return { status: 'completed', account: secrets.adminAccount, updatedAt: new Date().toISOString(), sessionsRevoked: true, tokensRevoked: 2 };
     } },
-    upgradeOperations: { installDomesticServicesController: async (saved, options) => { assert.deepEqual(saved, profile); calls.upgrade.push({ target: 'domestic', password: options.sshPassword, apply: options.apply }); return domesticResult ?? { status: 'installed', stage: 'complete' }; },
+    upgradeOperations: { repairDomesticNginx: async (saved, options) => { assert.deepEqual(saved, profile); calls.upgrade.push({ target: 'entry', password: options.sshPassword, apply: options.apply }); return entryResult ?? { status: 'repaired', stage: 'complete' }; },
+      installDomesticServicesController: async (saved, options) => { assert.deepEqual(saved, profile); calls.upgrade.push({ target: 'domestic', password: options.sshPassword, apply: options.apply }); return domesticResult ?? { status: 'installed', stage: 'complete' }; },
       upgradeWindowsRuntime: async (file, options) => { assert.equal(file, configFile); assert.equal(options.bundle.packageManifestDigest, bundle.packageManifestDigest); calls.upgrade.push({ target: 'windows' }); await options.onProgress('copying'); if (localFailure) throw new Error('private failure ' + secrets.opsToken); return { status: 'passed', phase: 'runtime-upgraded' }; } }
   };
   const app = await startBootstrapServer({ stateDir: directory, port: 0, runtimeBundle: bundle, runtimeDependencies: dependencies,
@@ -144,17 +145,26 @@ test('authenticated local services share the native revision protocol and reject
 test('gateway upgrade is durable and idempotent, installs Domestic before Windows and never stores SSH credentials', { skip: process.platform !== 'win32' }, async t => {
   const setup = await fixture(t); const request = { expectedRevision: 1, requestId: 'gateway-test-1', sshPassword: 'fixture-ssh-transient' };
   const response = await setup.call('/api/runtime/gateway-upgrade', 'POST', request); assert.equal(response.status, 202); const task = await response.json(); await setup.app.tasks.settled();
-  assert.deepEqual(setup.calls.upgrade.map(item => item.target), ['domestic', 'windows']); assert.equal(setup.calls.upgrade[0].apply, true); assert.equal(setup.calls.upgrade[0].password, request.sshPassword);
+  assert.deepEqual(setup.calls.upgrade.map(item => item.target), ['entry', 'domestic', 'windows']); assert.equal(setup.calls.upgrade[0].apply, true); assert.equal(setup.calls.upgrade[0].password, request.sshPassword);
   const stored = await setup.app.state.task(task.taskId); assert.equal(stored.status, 'completed'); assert.equal(stored.result.phase, 'runtime-upgraded'); assert.equal(stored.progress.stages.every(item => item.status === 'completed'), true);
   assert.doesNotMatch(JSON.stringify(stored), /fixture-ssh-transient|sshPassword|fixture-ops-token/);
-  const replay = await setup.call('/api/runtime/gateway-upgrade', 'POST', { expectedRevision: 1, requestId: request.requestId }); assert.equal(replay.status, 202); assert.equal((await replay.json()).taskId, task.taskId); assert.equal(setup.calls.upgrade.length, 2);
+  const replay = await setup.call('/api/runtime/gateway-upgrade', 'POST', { expectedRevision: 1, requestId: request.requestId }); assert.equal(replay.status, 202); assert.equal((await replay.json()).taskId, task.taskId); assert.equal(setup.calls.upgrade.length, 3);
   assert.equal((await setup.call('/api/runtime/gateway-upgrade', 'POST', { expectedRevision: 1, requestId: 'bad-path-1', configFile: 'C:\\other' })).status, 400);
 });
 
 test('unconfirmed Domestic upgrade prevents Windows changes and keeps an honest failed stage', { skip: process.platform !== 'win32' }, async t => {
   const setup = await fixture(t, { domesticResult: { status: 'unknown', stage: 'publish' } });
   const accepted = await (await setup.call('/api/runtime/gateway-upgrade', 'POST', { expectedRevision: 1, requestId: 'gateway-unknown' })).json(); await setup.app.tasks.settled();
-  const task = await setup.app.state.task(accepted.taskId); assert.deepEqual(setup.calls.upgrade.map(item => item.target), ['domestic']); assert.equal(task.status, 'failed'); assert.equal(task.progress.stages[0].status, 'unknown'); assert.equal(task.progress.stages[1].status, 'pending'); assert.match(task.error, /尚未确认/);
+  const task = await setup.app.state.task(accepted.taskId); assert.deepEqual(setup.calls.upgrade.map(item => item.target), ['entry', 'domestic']); assert.equal(task.status, 'failed'); assert.equal(task.progress.stages[0].status, 'unknown'); assert.equal(task.progress.stages[1].status, 'pending'); assert.match(task.error, /尚未确认/);
+});
+
+test('unconfirmed public entry repair prevents controller and local runtime upgrades', { skip: process.platform !== 'win32' }, async t => {
+  const setup = await fixture(t, { entryResult: { status: 'unknown' } });
+  const accepted = await (await setup.call('/api/runtime/gateway-upgrade', 'POST', { expectedRevision: 1, requestId: 'entry-unknown' })).json();
+  await setup.app.tasks.settled();
+  const task = await setup.app.state.task(accepted.taskId);
+  assert.deepEqual(setup.calls.upgrade.map(item => item.target), ['entry']); assert.equal(task.status, 'failed');
+  assert.equal(task.progress.stages[0].status, 'unknown'); assert.equal(task.progress.stages[1].status, 'pending');
 });
 
 test('Windows failure after Domestic success preserves completed remote stage and redacts private errors', { skip: process.platform !== 'win32' }, async t => {

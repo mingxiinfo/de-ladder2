@@ -22,7 +22,7 @@ const ca = await x509.X509CertificateGenerator.createSelfSigned({ name: 'CN=Test
   notBefore: new Date('2025-01-01'), notAfter: new Date('2035-01-01'), extensions: [new x509.BasicConstraintsExtension(true, 0, true), new x509.KeyUsagesExtension(x509.KeyUsageFlags.keyCertSign, true)] }, webcrypto);
 const cert = await x509.X509CertificateGenerator.create({ subject: 'CN=Test Domestic', issuer: ca.subject, serialNumber: '02', publicKey: leafKeys.publicKey,
   signingKey: caKeys.privateKey, signingAlgorithm: algorithm, notBefore: new Date('2025-01-01'), notAfter: new Date('2035-01-01'),
-  extensions: [new x509.BasicConstraintsExtension(false), new x509.SubjectAlternativeNameExtension([{ type: 'ip', value: '203.0.113.10' }, { type: 'dns', value: `launcher.${sample.access.dns.zone}` }]),
+  extensions: [new x509.BasicConstraintsExtension(false), new x509.SubjectAlternativeNameExtension([{ type: 'ip', value: '203.0.113.10' }, { type: 'dns', value: 'tunnel.example.com' }, { type: 'dns', value: `launcher.${sample.access.dns.zone}` }]),
     new x509.ExtendedKeyUsageExtension([x509.ExtendedKeyUsage.serverAuth])] }, webcrypto);
 const keyPem = createPrivateKey({ key: Buffer.from(await webcrypto.subtle.exportKey('pkcs8', leafKeys.privateKey)), format: 'der', type: 'pkcs8' }).export({ format: 'pem', type: 'pkcs8' }).toString();
 const controlJwk = generateKeyPairSync('rsa', { modulusLength: 3072 }).publicKey.export({ format: 'jwk' });
@@ -78,6 +78,28 @@ test('forged commands, WG hooks, profile changes and incompatible TLS are reject
   assert.throws(() => prepareDomesticRelease(wrongHost, materials(wrongHost)), { code: 'INVALID_TLS' });
   const release = prepareDomesticRelease(sample, materials()); release.files[0].content += '\nPostUp = bad\n';
   assert.throws(() => buildDomesticInstallInvocation(sample, release), { code: 'INVALID_RELEASE' });
+});
+
+test('ACME release keeps Internal CA, issues before tunnel activation and schedules isolated renewal', () => {
+  const p = structuredClone(sample);
+  p.access.publicBaseUrl = 'https://tunnel.example.com'; p.access.issuer = `${p.access.publicBaseUrl}/identity`;
+  p.access.tls = { mode: 'letsencrypt', email: 'admin@example.com', agreeToTerms: true };
+  const release = prepareDomesticRelease(p, materials(p)), nginx = release.files.find(file => file.name === 'nginx.conf').content;
+  assert.match(nginx, /acme\/config\/live\/qp-tunnel\/fullchain\.pem/);
+  assert.match(nginx, /proxy_ssl_trusted_certificate .*current\/ca\.crt/);
+  assert.match(nginx, /listen 80;/); assert.match(nginx, /\.well-known\/acme-challenge/);
+  assert.match(nginx, /return 308 https:\/\/tunnel\.example\.com\$request_uri/);
+  const script = buildDomesticInstallInvocation(p, release).input;
+  assert.ok(script.indexOf('certbot certonly ') < script.indexOf('phase=activation\n'));
+  assert.match(script, /--webroot .*--agree-tos .*--keep-until-expiring/);
+  assert.match(script, /remove_acme_bootstrap \|\| ok=0/);
+  assert.match(script, /systemctl enable "\$cert_timer"/);
+  const renew = release.files.find(file => file.name === 'certificate-renew.sh').content;
+  assert.match(renew, /flock -n 9/); assert.match(renew, /certbot renew .*--cert-name qp-tunnel/);
+  assert.match(renew, /--deploy-hook .*nginx -t && .*systemctl reload nginx\.service/);
+  assert.doesNotMatch(renew, /stop|restart|--force-renewal/);
+  const bash = process.platform === 'win32' ? 'C:\\Program Files\\Git\\bin\\bash.exe' : 'bash';
+  for (const input of [script, renew]) assert.equal(spawnSync(bash, ['-n'], { input, encoding: 'utf8', windowsHide: true }).status, 0);
 });
 
 test('a certificate covering only the public IP cannot be published for the required DNS upstream identity', async () => {

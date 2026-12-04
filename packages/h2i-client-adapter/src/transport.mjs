@@ -12,7 +12,8 @@ function destination(imported,input) {
 }
 function tlsOptions(imported,origin=new URL(imported.profile.config.bootstrapApiBaseUrl)) {
   const hostname=origin.hostname.replace(/^\[|\]$/g,'');
-  return {ca:imported.caPem,rejectUnauthorized:true,minVersion:'TLSv1.2',servername:isIP(hostname)?'':hostname,
+  const systemTrust=imported.profile.trust.publicTls==='system'&&origin.hostname===new URL(imported.profile.config.bootstrapApiBaseUrl).hostname;
+  return {...(systemTrust?{}:{ca:imported.caPem}),rejectUnauthorized:true,minVersion:'TLSv1.2',servername:isIP(hostname)?'':hostname,
     checkServerIdentity:(_name,certificate)=>checkServerIdentity(hostname,certificate)};
 }
 
@@ -128,7 +129,7 @@ export function installElectronProfileTrust(session,imported,{dedicatedSession=f
         const supplied=fingerprint(new X509Certificate(request.certificate.data).fingerprint256);
         const verified=await verify(imported,approvedApplicationOrigin?{approvedApplicationOrigin}:{});
         // The Node TLS handshake validates the chain and hostname against only
-        // the pinned CA; Chromium must present the exact same verified leaf.
+        // the selected deployment/public trust; Chromium must present the same leaf.
         callback(supplied===verified?0:-2);
       } catch {callback(-2);}
     })();

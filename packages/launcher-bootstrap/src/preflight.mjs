@@ -55,6 +55,7 @@ export function expectedPorts(profile, side) {
       { name: 'wireguard', protocol: 'udp', port: profile.network.endpoint.port },
       ...(profile.network.site?.driver === 'openvpn' ? [{ name: 'openvpn', protocol: profile.network.site.transport, port: profile.network.site.port }] : []),
       { name: 'public-http', protocol: 'tcp', port: Number(url.port || (url.protocol === 'https:' ? 443 : 80)) },
+      ...(profile.access.tls?.mode === 'letsencrypt' ? [{ name: 'certificate-http', protocol: 'tcp', port: 80 }] : []),
     ];
   }
   const p = profile?.internal?.ports;

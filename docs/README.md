@@ -59,8 +59,21 @@
 | 51 | [Connect 连接资料与本机运维 Token](51.connect-profile-and-local-ops-token.md) | Mac 导入 .h2i.json 与初始账号登录；WG/OVPN 边界；Internal 显式授权查看 Token，非 Domestic 或客户端登录凭据 |
 | 52 | [Windows 业务端口与网关监听](52.windows-service-port-binding.md) | 业务 loopback 可用但同端口网关绑定失败；目标/Internal/Domestic 三端口、错误分类和失败任务显示 |
 | 53 | [自动 Internal 端口与简化服务表单](53.automatic-service-ports-and-simple-ui.md) | 自动分配并持久化中转端口、简化表单；Windows 防火墙掩码修复，公网 3001 已验证，Mac H2I 待反馈 |
+| 54 | [QP Tunnel 1.0：公网发布、连接码与统一桌面](54.qp-tunnel-1.0.md) | 业务 HTTP/HTTPS、首次域名自动证书、数字配对、同包双入口、设备状态、内置 Demo 与轻量扩展契约；新增能力未升级现役 |
+| 55 | [QP Tunnel 1.0：目标用户、体验与发布质量](55.qp-tunnel-1.0-users-and-release-quality.md) | 主力与访问用户、发布/访问路径、P0–P2 优先级、本轮缺陷修复与正式发布验收 |
+| 56 | [Connect 连接恢复与分层诊断](56.connect-history-and-diagnostics.md) | 重启恢复公开资料、最近设备、旧应用会话清理、30 秒状态有效期与逐层故障处理 |
+| 57 | [QP Tunnel v1.0 Release Notes](57.qp-tunnel-v1.0-release-notes.md) | 主要功能、使用路径、入口简化、升级说明及候选版验收边界 |
+| 58 | [统一设备入口、中心目录与插件路线](58.device-directory-and-plugin-roadmap.md) | v1 市场只读审计、设备订阅、集群/SaaS、SSH 必装组件、轻量包与远控选型建议 |
+| 59 | [真实联网验收与 Mac 内置工具](59.real-network-acceptance-and-mac-tools.md) | 真实现场预检、revision 17 升级计划、保留 IP 的验收范围、免 Homebrew 组件与 Mac 配合步骤 |
+| 60 | [Sonoma 内核锁兼容与 Windows 授权超时](60.macos-sonoma-lock-and-windows-authorization.md) | macOS 14.4.1 无 lockf 的兼容修正、实际内核锁检查、Windows 授权预算与晚到响应、现场错误来源核对 |
 
-**当前入口：自动端口与简化服务表单先读 [53](53.automatic-service-ports-and-simple-ui.md)。** 业务目标保持实际监听端口；Internal 自动选择，Domestic 默认跟随业务端口。本轮已升级 Windows/Domestic 组件，验证公网 3001 经自动 Internal 65200 回源业务 3001；Mac 手机热点 H2I 仍待用户实测反馈。
+目标用户、使用流程和发布前优先级先读 [55](55.qp-tunnel-1.0-users-and-release-quality.md)。
+
+v1.0 发布说明候选稿见 [57](57.qp-tunnel-v1.0-release-notes.md)，统一设备与插件路线设计见 [58](58.device-directory-and-plugin-roadmap.md)。发布说明不代表所有平台和现场项目已验收，设计也不等于已经提供中央目录或插件安装功能。
+
+Connect 最新体验见 [56](56.connect-history-and-diagnostics.md)：重启恢复上次入口，最近设备可切换/忘记；重新登录后明确连接，历史记录不代表在线。诊断显示失败步骤、检查时间和处理办法；只完成隔离重启与网络夹具验证，真实跨机验收另行记录。
+
+**当前入口：QP Tunnel 1.0 候选范围先读 [54](54.qp-tunnel-1.0.md)。** 新增 HTTP、自动证书、数字配对、统一桌面和 Demo 均区分源码、隔离验证与现场验收，未自动升级现役服务。上一轮端口自动分配与 Windows/Domestic 现场结果保留在 [53](53.automatic-service-ports-and-simple-ui.md)；Mac 手机热点 H2I 仍待用户实测反馈。
 
 **接着做：Windows 服务映射同端口失败先读 52；Mac Connect 导入/登录与本机运维 Token 看 51；Internal 重启后的状态核对与草稿提示看 50；Connect 开发、Mac 应用/分发包看 49；当前集成与 Core 来源看 47，prod 归档看 48，审计过程看 46；产品现场结果看 45，再按需看 44–39 的历史排障；按 33 的任务门槛推进。** 业务目标端口、Internal 网关端口和 Domestic 公网端口可独立设置；本机业务可访问不证明网关已绑定或公网发布成功。Connect 使用 .h2i.json 与账号密码，Ops Token 仅在 Internal 本机显式授权查看，Domestic 不持有；公网用户管理 UI 尚未接入。缺少授权读取受保护运行状态时应显示未知，不判为未安装或服务故障；本轮修复不代表现场升级。Connect 默认不需要 v1 目录，开发与成品共享安装身份和网络归属；Mac 真实打包、签名与跨机 H2I 仍需在 Mac 验收。当前已按 main 主线选取 prod Core、客户端选址、平台引擎与验收素材；不整体合并 prod，不修改既有运行快照。此前已实测 Windows/Domestic 网关升级、公网管理入口、HTTP 服务发布/范围切换/改端口/停用，以及 H2I 登录、租约、peer 同步和撤权；独立 Mac 的实际隧道、split DNS 与业务访问仍待验收。P0/P1 未整体完成，Docker/K8s 与多机高可用仍是后续。prod 的同号文档来自另一条路线，不直接覆盖这里的产品决策。
 

@@ -7,7 +7,7 @@ import { validateProfile } from './profile.mjs';
 import { readElevationDescriptor } from './windows-elevation.mjs';
 import { elevationError, proof, authentic, messages } from './elevation-channel.mjs';
 
-const methods = new Set(['snapshot', 'diagnostics', 'inspectLocal', 'saveProfile', 'submit', 'clientProfile', 'adminAccount', 'adminToken', 'services', 'serviceTask', 'saveServices', 'resetAdminPassword', 'upgradeGateway', 'beginClose', 'close']);
+const methods = new Set(['snapshot', 'diagnostics', 'inspectLocal', 'saveProfile', 'submit', 'clientProfile', 'adminAccount', 'adminToken', 'services', 'pairing', 'serviceTask', 'saveServices', 'resetAdminPassword', 'upgradeGateway', 'beginClose', 'close']);
 export function bindElevationTasks(state, sessionId) {
   if (!/^[a-f0-9]{32}$/.test(sessionId)) throw elevationError('管理员任务会话无效。', 400);
   const write = state.writeTask.bind(state);
@@ -18,8 +18,13 @@ export function bindElevationTasks(state, sessionId) {
 export function validateRuntimeRequest(message) {
   if (message.type !== 'request' || !/^[0-9]{1,12}$/.test(message.id || '') || !methods.has(message.method)
     || !Array.isArray(message.args) || Object.keys(message).some(key => !['type', 'id', 'method', 'args'].includes(key))) throw elevationError('管理员请求格式无效。', 400);
-  const count = ['saveProfile', 'submit'].includes(message.method) ? 2 : ['inspectLocal', 'adminToken', 'serviceTask', 'saveServices', 'resetAdminPassword', 'upgradeGateway'].includes(message.method) ? 1 : 0;
+  const count = ['saveProfile', 'submit'].includes(message.method) ? 2 : ['inspectLocal', 'adminToken', 'pairing', 'serviceTask', 'saveServices', 'resetAdminPassword', 'upgradeGateway'].includes(message.method) ? 1 : 0;
   if (message.args.length !== count) throw elevationError('管理员请求参数无效。', 400);
+  if (message.method === 'pairing') {
+    const input = message.args[0];
+    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !['action', 'expectedRevision'].includes(key))
+        || !['status', 'create', 'revoke'].includes(input.action) || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1) throw elevationError('配对请求无效。', 400);
+  }
   if (message.method === 'serviceTask' && (typeof message.args[0] !== 'string' || !/^[A-Za-z0-9-]{8,80}$/.test(message.args[0]))) throw elevationError('服务任务标识无效。', 400);
   if (message.method === 'adminToken') {
     const input = message.args[0];

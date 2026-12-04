@@ -1,5 +1,6 @@
 import { installNeonSelects } from '/ui-design/select.js';
 import { mountServices } from '/runtime-services/services.js';
+import { mountProductFeatures } from '/product-features.js';
 
 const $ = selector => document.querySelector(selector);
 const form = $('#profile-form');
@@ -25,6 +26,20 @@ let localServices = null, localServicesLoading = false, localServicesProfile = n
 let clientExporting = false, adminTokenLoading = false, adminTokenValue = '', adminTokenGeneration = 0, adminTokenExpiresAt = 0, adminTokenRevision = null, adminTokenTimer;
 let diagnostics = null, diagnosticsLoading = false, diagnosticsExporting = false, diagnosticsAuthorizing = false, diagnosticsTab = 'installation', diagnosticsLoadedAt = 0;
 const selects = installNeonSelects(document);
+const features = mountProductFeatures({ api, getState: () => state, isConnected: () => connected, isPairingView: () => view === 'overview' || view === 'setup' && step === 2, readProfile, ensureElevation, openServices: configureDemoService, showError });
+
+async function configureDemoService(demo) {
+  // Open a reviewable draft using the same service editor; the user applies it there.
+  await openLocalServices();
+  if (!localServices) return;
+  await localServices.ready;
+  const auto = localServices.controller.state.snapshot?.capabilities?.autoInternalPort;
+  const existing = localServices.controller.state.snapshot?.services?.find(service => service.name === 'QP Tunnel Demo');
+  const service = existing ? { ...existing, upstream: { host: '127.0.0.1', port: demo.port, scheme: 'http' } }
+    : { id: crypto.randomUUID(), name: 'QP Tunnel Demo', protocol: 'http', upstream: { host: '127.0.0.1', port: demo.port, scheme: 'http' }, internalPort: auto ? null : 18080, domesticPort: demo.port, access: 'public', enabled: true };
+  setView('services');
+  if (!localServices.edit(service)) notice('请先处理服务页中的未提交修改或运行任务，再添加 Demo。');
+}
 
 function field(name) { return form.elements.namedItem(name); }
 function at(object, path) { return path.split('.').reduce((value, key) => value?.[key], object); }
@@ -96,10 +111,27 @@ async function ensureElevation({ purpose = 'installation' } = {}) {
     // Drain the checkpoint before a possibly long UAC request owns the server's
     // mutation queue. No autosave may queue behind that authorization request.
     await flushSetup();
-    await api('/api/elevation', 'POST', { expectedRevision: revision }, { timeoutMs: 120_000 });
-    await refresh();
+    // Include protected-file preparation, the backend's 120 s startup budget
+    // and guard cleanup; the browser must not time out before that result.
+    const authorized = await api('/api/elevation', 'POST', { expectedRevision: revision }, { timeoutMs: 180_000 });
+    try { await refresh(); }
+    catch (error) {
+      if (authorized?.elevated) throw Object.assign(new Error('Windows 管理员授权已完成，但未能读取运行状态。请重新读取状态后继续，本次操作尚未提交。'), { code: 'ELEVATION_STATUS_READ_FAILED' });
+      throw error;
+    }
     if (!elevationStatus()?.elevated) throw new Error(elevationStatus()?.reason || '尚未获得安装权限，请重试。');
     notice();
+  } catch (error) {
+    if (['TimeoutError', 'AbortError'].includes(error.name)) {
+      let checked = false; try { await refresh(); checked = true; } catch {}
+      const message = checked && elevationStatus()?.elevated
+        ? 'Windows 授权已完成，本次操作尚未提交。请核对后再次点击继续。'
+        : checked && elevationStatus()?.requesting
+          ? '管理员授权或组件校验仍在进行，本次操作尚未提交。请处理 Windows 弹窗并等待状态更新，不会重复申请授权。'
+          : '管理员授权状态尚未确认，本次操作未继续。请刷新状态后手动重试。';
+      throw Object.assign(new Error(message), { code: 'ELEVATION_STATUS_UNCONFIRMED' });
+    }
+    throw error;
   } finally { elevating = false; scheduleSetup(); update(); }
 }
 async function saveSshCredential() {
@@ -263,7 +295,8 @@ function defaults(platform) {
 function readProfile() {
   if (!profileBase) return null;
   const result = structuredClone(profileBase);
-  for (const input of form.elements) if (input.name) put(result, input.name, numeric.has(input.name) ? Number(input.value.trim()) : input.value.trim());
+  for (const input of form.elements) if (input.name) put(result, input.name, input.type === 'checkbox' ? input.checked : numeric.has(input.name) ? Number(input.value.trim()) : input.value.trim());
+  if (result.access.tls.mode !== 'letsencrypt') result.access.tls = { mode: result.access.tls.mode };
   if (!profileBase.access.issuer || profileBase.access.issuer === profileBase.access.publicBaseUrl.replace(/\/$/, '') + '/identity') result.access.issuer = result.access.publicBaseUrl ? result.access.publicBaseUrl.replace(/\/$/, '') + '/identity' : '';
   if (!profileBase.access.dns.server || profileBase.access.dns.server === profileBase.network.internalAddress) result.access.dns.server = result.network.internalAddress;
   if ($('#ssh-auth').value !== 'key') result.domestic.ssh.identityFile = '';
@@ -274,7 +307,7 @@ function readProfile() {
 function fillProfile(profile, { preserveAuth = false } = {}) {
   const auth = $('#ssh-auth').value;
   profileBase = structuredClone(profile);
-  for (const input of form.elements) if (input.name) input.value = at(profile, input.name) ?? '';
+  for (const input of form.elements) if (input.name) { if (input.type === 'checkbox') input.checked = at(profile, input.name) === true; else input.value = at(profile, input.name) ?? ''; }
   $('#ssh-auth').value = preserveAuth && auth === 'password' ? 'password' : profile.domestic.ssh.identityFile ? 'key' : 'agent';
   $('#site-driver').value = profile.network.site?.driver === 'openvpn' ? 'openvpn' : 'wireguard';
   $('#openvpn-port').value = profile.network.site?.port || 1194;
@@ -292,6 +325,11 @@ function syncHost() {
 function renderFormState() {
   if (!profileBase) return;
   const readOnly = Boolean(configurationLock());
+  const automaticCertificate = field('access.tls.mode').value === 'letsencrypt';
+  $('#certificate-email-field').hidden = !automaticCertificate; $('#certificate-terms-field').hidden = !automaticCertificate;
+  field('access.tls.email').required = automaticCertificate;
+  field('access.tls.agreeToTerms').required = automaticCertificate;
+  features.formChanged();
   $('#ssh-key-field').hidden = $('#ssh-auth').value !== 'key';
   $('#ssh-password-field').hidden = view === 'advanced' || readOnly || $('#ssh-auth').value !== 'password';
   const credential = state?.sshCredential;
@@ -540,6 +578,7 @@ function deploymentConnections(profile) {
     { name: 'H2I / WireGuard', scope: '公网 · UDP', route: endpoint(network.endpoint.host, network.endpoint.port), note: site?.driver === 'openvpn' ? '客户端通过 WireGuard 接入 Domestic。' : '客户端与 Internal 主动连接 Domestic。' }
   ];
   const publicPorts = ['TCP ' + httpsPort, 'TCP ' + domestic.ssh.port, 'UDP ' + network.endpoint.port];
+  if (access.tls.mode === 'letsencrypt') { rows.push({ name: 'HTTP / 自动证书', scope: '公网 · TCP', route: endpoint(origin.hostname, 80), note: '用于证书签发与自动续期，其他请求跳转 HTTPS。' }); publicPorts.push('TCP 80'); }
   if (site?.driver === 'openvpn') {
     rows.push({ name: 'OpenVPN 站点隧道', scope: '公网 · ' + site.transport.toUpperCase(), route: endpoint(network.endpoint.host, site.port), note: 'Internal 主动连接 Domestic；H2I 客户端仍使用 WireGuard。' });
     publicPorts.push(site.transport.toUpperCase() + ' ' + site.port);
@@ -567,6 +606,7 @@ async function copyManagementUrl() {
 }
 function update() {
   if (!profileBase) return;
+  features.update(state, view);
   renderFormState();
   const profile = readProfile(), install = workflow(), phase = install?.phase || 'idle', locked = busy() || !connected || Boolean(state?.taskError);
   const runtime = state?.runtime, ready = serviceReady(), settingsLock = configurationLock(), inspectionRequired = runtimeInspectionRequired(), serviceStopped = completedServiceStopped();

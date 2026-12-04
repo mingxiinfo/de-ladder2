@@ -4,6 +4,7 @@ import { validateProfile } from '../../launcher-bootstrap/src/profile.mjs';
 import { buildSshInvocation } from '../../launcher-bootstrap/src/preflight.mjs';
 import { command } from './io.mjs';
 import { validateServiceRules, serviceGeneration } from './service-rules.mjs';
+import { publicCertificatePaths } from './domestic-certificate.mjs';
 
 export const DOMESTIC_SERVICES_LIMIT = 32;
 const digest = value => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex');
@@ -55,17 +56,19 @@ export function renderDomesticServices(input, services) {
   const root = `/opt/qpjoy-launcher/${suffix}`, url = new URL(profile.access.publicBaseUrl), iface = `qpl-${suffix.slice(0, 8)}-d`, site = profile.network.site ? `qpo-${suffix}` : iface;
   const published = checked.services.filter(service => service.enabled && service.access === 'public');
   const http = published.filter(service => service.protocol === 'http'), connection = `qps_${suffix}_connection`;
+  const certificate = publicCertificatePaths(profile, root);
   const nginx = ['# QPJoy managed application services. Only explicit public services listen on Domestic.',
     ...(http.length ? [`map $http_upgrade $${connection} { default upgrade; '' close; }`] : []),
     ...http.flatMap(service => ['server {', `    listen ${service.domesticPort} ssl;`, `    server_name ${url.hostname};`,
-      `    ssl_certificate "${root}/current/server.crt";`, `    ssl_certificate_key "${root}/current/server.key";`, '    ssl_protocols TLSv1.2 TLSv1.3;',
-      '    location / {', `        proxy_pass https://${profile.network.internalAddress}:${service.internalPort};`, '        proxy_ssl_verify on;',
+      `    ssl_certificate "${certificate.certificateFile}";`, `    ssl_certificate_key "${certificate.privateKeyFile}";`, '    ssl_protocols TLSv1.2 TLSv1.3;',
+      '    error_page 497 = @plain_http;',
+      ...['/', '@plain_http'].flatMap(location => [`    location ${location} {`, `        proxy_pass https://${profile.network.internalAddress}:${service.internalPort};`, '        proxy_ssl_verify on;',
       `        proxy_ssl_trusted_certificate "${root}/current/ca.crt";`, `        proxy_ssl_name "launcher.${profile.access.dns.zone}";`, '        proxy_ssl_server_name on;',
       '        proxy_http_version 1.1;', '        proxy_set_header Upgrade $http_upgrade;', `        proxy_set_header Connection $${connection};`,
       `        proxy_set_header Host "${url.host}";`, `        proxy_set_header X-Forwarded-Host "${url.hostname}:${service.domesticPort}";`,
-      '        proxy_set_header X-Forwarded-Proto https;', '        proxy_set_header X-Forwarded-For $remote_addr;', '        proxy_set_header X-Real-IP $remote_addr;',
+      `        proxy_set_header X-Forwarded-Proto ${location === '/' ? 'https' : 'http'};`, '        proxy_set_header X-Forwarded-For $remote_addr;', '        proxy_set_header X-Real-IP $remote_addr;',
       ...['X-MX-Ops-Token', 'X-MX-Identity-Gateway', 'X-MX-Client-IP', 'Forwarded', 'X-QP-Service-ID', 'X-QP-Access'].map(header => `        proxy_set_header ${header} "";`),
-      '        proxy_connect_timeout 10s;', '        proxy_read_timeout 60s;', '    }', '}']), ''].join('\n');
+      '        proxy_connect_timeout 10s;', '        proxy_read_timeout 60s;', '    }']), '}']), ''].join('\n');
   const tag = checked.generation.slice(0, 8), owner = `qpjoy-services:${profile.deploymentId}:${checked.generation}`;
   const chains = ['IN', 'FW', 'PR', 'PO'].map(role => ({ name: `QPS${suffix}${role}${tag}`, table: ['PR', 'PO'].includes(role) ? 'nat' : 'filter', role, owner, rules: [] }));
   const [incoming, forward, prerouting, postrouting] = chains;

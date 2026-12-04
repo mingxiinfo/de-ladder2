@@ -11,7 +11,7 @@ const draftShape = {
   network: { driver: choice(['wireguard']), endpoint: { host: text, port: number }, subnet: text, domesticAddress: text,
     internalAddress: text, clientSubnet: text, lanCidrs: value => Array.isArray(value) && value.length <= 256 && value.every(text),
     site: { driver: choice(['openvpn']), port: number, transport: choice(['udp', 'tcp']) } },
-  access: { publicBaseUrl: text, issuer: text, tls: { mode: choice(['private-ca', 'provided']) }, dns: { zone: text, server: text } }
+  access: { publicBaseUrl: text, issuer: text, tls: { mode: choice(['private-ca', 'provided', 'letsencrypt']), email: text, agreeToTerms: value => typeof value === 'boolean' }, dns: { zone: text, server: text } }
 };
 
 function invalid(message = '向导状态格式无效；不会保存密码或未知字段。') { return Object.assign(new Error(message), { status: 422 }); }
@@ -21,6 +21,7 @@ function shape(value, expected, path = '') {
   if (!object(value) || Object.keys(value).some(key => !Object.hasOwn(expected, key))) throw invalid();
   for (const [key, child] of Object.entries(expected)) {
     if (path === 'network' && key === 'site' && !Object.hasOwn(value, key)) continue;
+    if (path === 'access.tls' && ['email', 'agreeToTerms'].includes(key) && !Object.hasOwn(value, key)) continue;
     if (!Object.hasOwn(value, key)) throw invalid();
     shape(value[key], child, path ? `${path}.${key}` : key);
   }

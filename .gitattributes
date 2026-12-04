@@ -1,4 +1,5 @@
 # License digests must survive Windows checkout unchanged.
 inventory/licenses/* text eol=lf
+packages/h2i-client-adapter/src/macos-wireguard.sh text eol=lf
 # Preserve this imported source's original EOF for the reviewed source digest.
 architecture/mx-launcher/server/src/index.ts whitespace=-blank-at-eof

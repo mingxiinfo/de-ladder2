@@ -15,7 +15,7 @@ async function fixture(t) {
   for (const [path, value] of Object.entries({
     [`${adapter}/src/client.mjs`]: 'export const client = true;\n', [`${adapter}/electron/main.mjs`]: 'export const main = true;\n',
     [`${adapter}/ui/index.html`]: '<title>Client</title>', [`${adapter}/package.json`]: '{"version":"0.1.0"}',
-    [`${adapter}/package-lock.json`]: '{}', [`${adapter}/scripts/package-client.mjs`]: '// packaging fixture', [`${adapter}/scripts/build-engines.mjs`]: '// engine fixture',
+    [`${adapter}/package-lock.json`]: '{}', [`${adapter}/scripts/package-client.mjs`]: '// packaging fixture', [`${adapter}/scripts/build-engines.mjs`]: '// engine fixture', [`${adapter}/scripts/mac-resources.mjs`]: '// resources fixture',
     [`${adapter}/.env`]: 'DO_NOT_PACKAGE=fixture-secret', 'runtime.json': '{"password":"fixture-secret"}', 'logs/test.log': 'not included', 'docs/private.md': 'not included'
   })) await put(path, value);
   const engineRoot = join(root, '.state/client-engines', `build-${randomUUID()}`), inputs = [], files = [];
@@ -41,7 +41,7 @@ test('package plans are finite, current-host/current-arch only, with truthful lo
     assert.deepEqual(dir.targets, ['dir']); assert.deepEqual(dist.targets, platform === 'darwin' ? ['dmg', 'zip'] : ['zip']);
     assert.equal(dir.signing.notarized, false); assert.equal(dir.signing.published, false);
     assert.equal(dir.signing.status, platform === 'darwin' ? 'local-ad-hoc' : 'unsigned');
-    assert.equal(dir.capabilities.bundledWireGuard, false); assert.equal(dir.capabilities.networkTested, false);
+    assert.equal(dir.capabilities.bundledWireGuard, platform === 'darwin'); assert.equal(dir.capabilities.networkTested, false);
     assert.throws(() => packagingPlan({ ...common, hostArch: arch === 'x64' ? 'arm64' : 'x64' }), /Cross/);
     assert.throws(() => packagingPlan({ ...common, hostPlatform: 'linux' }), /Cross/);
   }
@@ -51,14 +51,16 @@ test('package plans are finite, current-host/current-arch only, with truthful lo
 test('builder configuration uses dist root, app directory and fixed non-publishing targets', () => {
   const stageRoot = join(clientRepository, '.state/test-stage'), outputRoot = join(clientRepository, 'dist/test-output'), electron = { dist: join(clientRepository, 'vendor/electron/dist'), version: '45.5.0' };
   for (const platform of ['darwin', 'win32']) {
-    const plan = packagingPlan({ platform, arch: 'arm64', hostPlatform: platform, hostArch: 'arm64' }), config = clientBuilderConfiguration({ plan, stageRoot, outputRoot, electron });
+    const networkResources = { arch: 'arm64', directory: join(clientRepository, '.state/network-fixture'), target: 'wireguard/darwin-arm64' };
+    const plan = packagingPlan({ platform, arch: 'arm64', hostPlatform: platform, hostArch: 'arm64' }), config = clientBuilderConfiguration({ plan, stageRoot, outputRoot, electron, networkResources });
     assert.equal(config.asar, false); assert.equal(config.extends, null); assert.equal(config.npmRebuild, false); assert.equal(config.nodeGypRebuild, false);
     assert.equal(config.electronDist, electron.dist); assert.equal(config.directories.app, join(stageRoot, 'app'));
     assert.equal(config.publish, null); assert.equal(config.mac.identity, '-'); assert.equal(config.mac.notarize, false); assert.equal(config.mac.hardenedRuntime, false);
     assert.equal(typeof config.mac.sign, 'function'); assert.equal(config.mac.timestamp, 'none');
     assert.equal(config.win.signAndEditExecutable, false); assert.equal(config.dmg.sign, false);
     assert.deepEqual(config[platform === 'darwin' ? 'mac' : 'win'].target.map(item => item.target), plan.targets);
-    assert.deepEqual(config.extraResources, []);
+    assert.deepEqual(config.extraResources, platform === 'darwin' ? [{ from: networkResources.directory, to: networkResources.target }] : []);
+    if (platform === 'darwin') assert.throws(() => clientBuilderConfiguration({ plan, stageRoot, outputRoot, electron }), /pinned network resources/);
   }
 });
 
@@ -72,7 +74,12 @@ test('Mac signer overrides a selected real identity and drops all credential-bea
   assert.equal(calls.length, 1); const actual = calls[0];
   assert.equal(actual.app, app); assert.equal(actual.identity, '-'); assert.equal(actual.identityValidation, false);
   assert.equal(actual.keychain, undefined); assert.equal(actual.provisioningProfile, undefined); assert.equal(actual.binaries, undefined);
-  assert.equal(actual.preEmbedProvisioningProfile, false); assert.equal(actual.strictVerify, true); assert.equal(actual.ignore, ignored);
+  assert.equal(actual.preEmbedProvisioningProfile, false); assert.equal(actual.strictVerify, true); assert.equal(actual.ignore[0], ignored);
+  const pinnedTool = actual.ignore[1];
+  assert.equal(pinnedTool(join(app, 'Contents/Resources/wireguard/darwin-arm64/wg')), true);
+  assert.equal(pinnedTool(join(app, 'Contents/Resources/wireguard/darwin-x64/wireguard-go')), true);
+  assert.equal(pinnedTool(join(app, 'Contents/Resources/wireguard/darwin-arm64/unknown')), false);
+  assert.equal(pinnedTool(join(app, 'Contents/MacOS/QP Tunnel Connect')), false);
   assert.deepEqual(actual.optionsForFile('fixture'), { entitlements: '/fixture/builtin-entitlements.plist', hardenedRuntime: false, timestamp: 'none' });
   assert.equal(options.identity, 'Developer ID Application: Fixture-Team', 'do not mutate builder options');
   await assert.rejects(signMacAdHoc({ ...options, platform: 'mas' }, { sign: () => assert.fail('must not sign MAS') }), /generated macOS/);
@@ -92,10 +99,13 @@ test('Windows builder child can find official PowerShell with a minimal parent P
 });
 
 test('stage includes only adapter directories and three runtime public packages, without private workspace files', async t => {
-  const f = await fixture(t), result = await f.stage();
+  const f = await fixture(t);
+  await f.put(`${adapter}/src/macos-wireguard.sh`, '#!/bin/sh\nexit 0\n');
+  const result = await f.stage();
   const manifest = await verifyPackageStage(result), metadata = JSON.parse(await readFile(join(result.app, 'package.json')));
   assert.deepEqual(Object.keys(metadata.dependencies).sort(), clientPackages.map(item => item.name).sort());
   assert.equal(metadata.main, 'electron/main.mjs'); assert.equal(metadata.scripts, undefined); assert.equal(metadata.build, undefined);
+  assert.ok(manifest.files.some(item => item.path === 'src/macos-wireguard.sh'));
   assert.ok(manifest.files.every(item => /^(src\/|electron\/|ui\/|node_modules\/@qpjoy\/|package.json$)/.test(item.path) && !item.path.endsWith('.d.ts')));
   assert.ok(!JSON.stringify(manifest).includes(f.root));
   for (const file of manifest.files) assert.ok(!(await readFile(join(result.app, file.path), 'utf8')).includes('fixture-secret'));

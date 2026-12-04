@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import { buildClientEngines } from './build-engines.mjs';
+import { prepareMacClientResources, verifyMacClientResources } from './mac-resources.mjs';
 import { clientRepository, clientPackages, clientHash, plainClientFile, verifyClientArtifacts } from '../src/client-artifacts.mjs';
 
 const here = fileURLToPath(import.meta.url), adapter = 'packages/h2i-client-adapter';
@@ -28,9 +29,9 @@ export function packagingPlan({ platform = process.platform, arch = process.arch
     executable: `${appDirectory}/${platform === 'darwin' ? `Contents/MacOS/${productName}` : `${productName}.exe`}`,
     signing: { status: platform === 'darwin' ? 'local-ad-hoc' : 'unsigned', identity: platform === 'darwin' ? '-' : null, notarized: false, published: false },
     limitations: platform === 'darwin'
-      ? ['Local ad-hoc signature only; not notarized for public distribution.', 'Network connection requires trusted Homebrew wg, wg-quick, wireguard-go, bash and system lockf; installation is not bundled.', 'macOS network authorization and connection require validation on an actual Mac.']
+      ? ['Local ad-hoc signature only; not notarized for public distribution.', 'Pinned WireGuard tools are bundled; network connection still requires macOS system tools and administrator authorization.', 'macOS network authorization and connection require validation on an actual Mac.']
       : ['Unsigned local package.', 'Network connection requires the official system WireGuard installation and administrator authorization.'],
-    capabilities: { applicationBundle: true, bundledWireGuard: false, mihomo: false, networkToolsInstalled: false, uiSmokeTested: false, networkTested: false } };
+    capabilities: { applicationBundle: true, bundledWireGuard: platform === 'darwin', mihomo: false, networkToolsInstalled: false, uiSmokeTested: false, networkTested: false } };
 }
 
 async function plainDirectory(path) {
@@ -75,11 +76,11 @@ async function adapterInputs(repository) {
     for (const path of await tree(join(repository, adapter, section))) {
       const local = slash(relative(join(repository, adapter), path));
       const extensions = section === 'ui' ? ['.js', '.css', '.html', '.svg', '.png', '.ico', '.icns'] : ['.mjs', '.cjs', '.js'];
-      if (!safeRelative(local) || !extensions.includes(extname(path)) || local.split('/').some(part => part.startsWith('.'))) throw failure(`Unexpected file in client source: ${local}`);
+      if (!safeRelative(local) || !(extensions.includes(extname(path)) || local === 'src/macos-wireguard.sh') || local.split('/').some(part => part.startsWith('.'))) throw failure(`Unexpected file in client source: ${local}`);
       result.push({ path: `${adapter}/${local}`, target: local, sha256: clientHash(await plainClientFile(path)) });
     }
   }
-  for (const name of ['package.json', 'package-lock.json', 'scripts/package-client.mjs', 'scripts/build-engines.mjs']) {
+  for (const name of ['package.json', 'package-lock.json', 'scripts/package-client.mjs', 'scripts/build-engines.mjs', 'scripts/mac-resources.mjs']) {
     const path = `${adapter}/${name}`;
     result.push({ path, sha256: clientHash(await plainClientFile(join(repository, path))) });
   }
@@ -209,18 +210,23 @@ export async function signMacAdHoc(options, { sign } = {}) {
     if (require('@electron/osx-sign/package.json').version !== '1.3.3') throw failure('Connect requires the locked @electron/osx-sign 1.3.3');
     signer = require('@electron/osx-sign').signAsync;
   }
+  // Preserve the pinned tools' existing ad-hoc signatures and byte digests.
+  const pinnedTool = file => /^Contents\/Resources\/wireguard\/darwin-(arm64|x64)\/(wg|wireguard-go)$/.test(slash(relative(options.app, file)));
+  const ignore = [...(Array.isArray(options.ignore) ? options.ignore : options.ignore ? [options.ignore] : []), pinnedTool];
   return signer({ app: options.app, platform: 'darwin', type: options.type, version: options.version,
     identity: '-', identityValidation: false, preEmbedProvisioningProfile: false,
-    strictVerify: options.strictVerify, preAutoEntitlements: options.preAutoEntitlements, ignore: options.ignore,
+    strictVerify: options.strictVerify, preAutoEntitlements: options.preAutoEntitlements, ignore,
     optionsForFile: file => ({ entitlements: options.optionsForFile?.(file)?.entitlements, hardenedRuntime: false, timestamp: 'none' }) });
 }
 
-export function clientBuilderConfiguration({ plan, stageRoot, outputRoot, electron }) {
+export function clientBuilderConfiguration({ plan, stageRoot, outputRoot, electron, networkResources }) {
   if (![stageRoot, outputRoot, electron?.dist].every(value => typeof value === 'string' && isAbsolute(value))) throw failure('Builder paths must be absolute');
+  if (plan.platform === 'darwin' && (!networkResources || networkResources.arch !== plan.arch || !isAbsolute(networkResources.directory) || networkResources.target !== `wireguard/darwin-${plan.arch}`)) throw failure('Mac packaging requires the pinned network resources');
   return { appId: 'com.qpjoy.connect', productName, executableName: productName, extends: null, asar: false,
     directories: { app: join(stageRoot, 'app'), output: outputRoot, buildResources: join(stageRoot, 'app/ui/assets') },
     electronDist: electron.dist, electronVersion: electron.version, npmRebuild: false, nodeGypRebuild: false, buildDependenciesFromSource: false,
-    files: ['package.json', 'src/**/*', 'electron/**/*', 'ui/**/*', 'node_modules/**/*'], extraResources: [], extraFiles: [],
+    files: ['package.json', 'src/**/*', 'electron/**/*', 'ui/**/*', 'node_modules/**/*'],
+    extraResources: plan.platform === 'darwin' ? [{ from: networkResources.directory, to: networkResources.target }] : [], extraFiles: [],
     publish: null, forceCodeSigning: false, artifactName: 'QP-Tunnel-Connect-${version}-${os}-${arch}.${ext}',
     mac: { target: plan.platform === 'darwin' ? plan.targets.map(target => ({ target, arch: [plan.arch] })) : ['dir'], identity: '-', notarize: false,
       sign: options => signMacAdHoc(options), timestamp: 'none',
@@ -256,7 +262,8 @@ async function worker(requestPath) {
   const require = createRequire(import.meta.url), metadata = require('electron-builder/package.json');
   if (metadata.version !== '26.15.3') throw failure('Connect requires electron-builder 26.15.3');
   const { build, Platform, Arch } = require('electron-builder');
-  const config = clientBuilderConfiguration({ plan, stageRoot, outputRoot: request.outputRoot, electron: request.electron });
+  if (plan.platform === 'darwin') await verifyMacClientResources(request.networkResources.directory, request.networkResources);
+  const config = clientBuilderConfiguration({ plan, stageRoot, outputRoot: request.outputRoot, electron: request.electron, networkResources: request.networkResources });
   await build({ projectDir: join(stageRoot, 'app'), targets: new Map([[plan.platform === 'darwin' ? Platform.MAC : Platform.WINDOWS, new Map([[Arch[plan.arch], plan.targets]])]]), config, publish: 'never' });
 }
 
@@ -270,24 +277,30 @@ function runWorker(requestPath) {
 export async function packageClient({ repository = clientRepository, mode = 'dist', platform = process.platform, arch = process.arch, run = runWorker, ...unsupported } = {}) {
   if (Object.keys(unsupported).length) throw failure('Unsupported packaging option');
   const plan = packagingPlan({ platform, arch, mode }), electron = await resolveClientElectron(repository);
+  const networkResources = platform === 'darwin' ? await prepareMacClientResources({ repository, arch }) : null;
   const stage = await stageClientPackage({ repository });
   const dist = await directory(resolve(repository), ['dist'], true), outputRoot = join(dist, `qpjoy-connect-${platform}-${arch}-${Date.now()}-${randomUUID()}`);
   await mkdir(outputRoot);
   const requestPath = join(stage.stageRoot, 'build-request.json');
-  await writeFile(requestPath, JSON.stringify({ schemaVersion: 1, stageRoot: stage.stageRoot, outputRoot, electron, plan }) + '\n', { flag: 'wx' });
+  await writeFile(requestPath, JSON.stringify({ schemaVersion: 1, stageRoot: stage.stageRoot, outputRoot, electron, plan, networkResources }) + '\n', { flag: 'wx' });
   await run(requestPath);
   await verifyPackageStage(stage); await verifyClientArtifacts(stage.engine.root, stage.engine.manifestDigest);
   if ((await snapshot(stage.repository, stage.engine)).digest !== stage.snapshot.digest) throw sourceChanged();
   const applicationRoot = join(outputRoot, plan.applicationRoot);
   const inventory = stage.manifest.files;
   await verifyApplicationFiles(applicationRoot, inventory);
+  if (networkResources) {
+    await verifyMacClientResources(networkResources.directory, networkResources);
+    await verifyMacClientResources(join(dirname(applicationRoot), networkResources.target), networkResources);
+  }
   const executableHash = clientHash(await plainClientFile(join(outputRoot, plan.executable)));
   const artifacts = [];
   for (const entry of await readdir(outputRoot, { withFileTypes: true })) if (entry.isFile() && /\.(zip|dmg)$/.test(entry.name)) artifacts.push({ path: entry.name, sha256: clientHash(await plainClientFile(join(outputRoot, entry.name))) });
   if (mode === 'dist' && plan.targets.some(target => !artifacts.some(file => file.path.endsWith(`.${target}`)))) throw failure('A requested distributable is missing');
   const manifest = { ...plan, kind: 'qp-tunnel-client-package', createdAt: new Date().toISOString(), sourceDigest: stage.manifest.sourceDigest,
     engineManifestDigest: stage.manifest.engineManifestDigest, engineSourceDigest: stage.manifest.engineSourceDigest, electronVersion: electron.version, builderVersion: '26.15.3',
-    sourceMode: 'canonical-repository', runtimeMode: 'packaged', dependencies: stage.manifest.dependencies, executableSha256: executableHash, files: inventory, artifacts };
+    sourceMode: 'canonical-repository', runtimeMode: 'packaged', dependencies: stage.manifest.dependencies, executableSha256: executableHash, files: inventory, artifacts,
+    ...(networkResources ? { networkResources: { ...networkResources, directory: undefined } } : {}) };
   await writeFile(join(outputRoot, 'client-build-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });
   return { outputRoot, manifest };
 }

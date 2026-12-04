@@ -15,6 +15,8 @@ test('repair defaults to read-only preview and only builds the fixed template wi
   assert.equal(settings(preview).apply, false); assert.equal(settings(apply).apply, true);
   assert.equal(preview.shell, false); assert.ok(preview.args.includes('StrictHostKeyChecking=yes')); assert.ok(preview.args.includes('ProxyCommand=none'));
   assert.match(settings(preview).previous, /proxy_ssl_name "203\.0\.113\.10";/);
+  assert.doesNotMatch(settings(preview).previous, /error_page 497|native-pairing|location = \/ \{ return 302/);
+  assert.doesNotMatch(settings(preview).beforeHttp, /error_page 497|native-pairing/);
   assert.match(settings(preview).desired, /location = \/ \{ return 302 \/admin\/; \}/);
   assert.match(settings(preview).desired, /proxy_ssl_verify on;/);
   assert.doesNotMatch(preview.input, /BEGIN PRIVATE KEY|systemctl (?:stop|start|restart)|daemon-reload/);

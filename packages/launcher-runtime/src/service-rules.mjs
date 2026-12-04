@@ -9,7 +9,7 @@ export function serviceReservedPorts(input) {
   const checked = validateProfile(input); if (!checked.valid) throw invalid('部署配置无效。');
   const p = checked.profile;
   return { internal: { tcp: [p.internal.ports.api, p.internal.ports.identity, p.internal.ports.dns, p.internal.database.port], udp: [53, p.internal.ports.dns] },
-    domestic: { tcp: [p.domestic.ssh.port, Number(new URL(p.access.publicBaseUrl).port || 443), ...(p.network.site?.transport === 'tcp' ? [p.network.site.port] : [])],
+    domestic: { tcp: [p.domestic.ssh.port, Number(new URL(p.access.publicBaseUrl).port || 443), ...(p.access.tls.mode === 'letsencrypt' ? [80] : []), ...(p.network.site?.transport === 'tcp' ? [p.network.site.port] : [])],
       udp: [p.network.endpoint.port, ...(p.network.site?.transport === 'udp' ? [p.network.site.port] : [])] } };
 }
 /** Only explicit local services. No arbitrary shell, routes, remote upstream or raw gateway configuration. */

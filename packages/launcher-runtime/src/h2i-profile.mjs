@@ -100,7 +100,8 @@ export function nativeH2iClientProfile(runtime) {
       splitDnsDomains:profile.access.dns.zone,routePathPreference:'domestic-relay'},
     identity:{issuer:profile.access.issuer},dns:{server:profile.access.dns.server,port:53,matchDomains:[profile.access.dns.zone]},
     network:{subnet:profile.network.subnet,clientSubnet:profile.network.clientSubnet,internalAddress:profile.network.internalAddress,domesticAddress:profile.network.domesticAddress,lanCidrs:profile.network.lanCidrs},
-    trust:{caFingerprint:runtime.pki?.fingerprint??null,caCertificateRequired:true,clientImporterImplemented:true},
+    trust:{caFingerprint:runtime.pki?.fingerprint??null,caCertificateRequired:true,clientImporterImplemented:true,
+      ...(profile.access.tls?.mode==='letsencrypt'?{publicTls:'system'}:{})},
     limitations:['Import this profile over a trusted channel; its CA pin is not a digital signature.',
       'The independent Windows client currently requires elevation for network operations.',
       'Public WireGuard, split DNS and application access still require an end-to-end site test.']};

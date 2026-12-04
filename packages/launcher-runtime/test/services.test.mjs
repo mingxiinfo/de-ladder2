@@ -67,6 +67,18 @@ test('TCP and UDP gateway enforce live leases and disabling only removes gateway
  await gateway.apply([{...udpRule,enabled:false}]);assert.equal(gateway.status().listeners.length,0);assert.ok(udp.address().port);
 });
 
+test('public HTTP preserves POST body and scheme from Domestic while H2I peers cannot spoof it',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'qp-http-scheme-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const material=await ensurePki(dir,'http-scheme',['127.0.0.2']);const tls=Object.fromEntries(await Promise.all([['ca',material.caFile],['cert',material.certFile],['key',material.keyFile]].map(async([key,file])=>[key,await readFile(file)])));
+ const business=httpServer(async(req,res)=>{let body='';for await(const data of req)body+=data;res.end(JSON.stringify({method:req.method,url:req.url,body,scheme:req.headers['x-forwarded-proto'],host:req.headers['x-forwarded-host']}));});
+ const businessPort=await listen(business);t.after(()=>new Promise(resolve=>business.close(resolve)));
+ const gateway=new ServiceGateway(profile(),tls,{peers:()=>new Set(['127.0.0.1'])});t.after(()=>gateway.close());
+ const mapping={...rule(await freePort()),access:'public',upstream:{host:'127.0.0.1',port:businessPort,scheme:'http'}};await gateway.apply([mapping]);
+ const post=source=>new Promise((resolve,reject)=>{const req=request({hostname:'127.0.0.2',localAddress:source,port:mapping.internalPort,path:'/post?q=1',method:'POST',ca:tls.ca,agent:false,headers:{'x-forwarded-proto':'http','x-forwarded-host':'attacker.example'}},res=>{let body='';res.on('data',data=>body+=data);res.on('end',()=>resolve(JSON.parse(body)));});req.on('error',reject);req.end('preserve request body');});
+ assert.deepEqual(await post('127.0.0.3'),{method:'POST',url:'/post?q=1',body:'preserve request body',scheme:'http',host:`203.0.113.10:${mapping.domesticPort}`});
+ assert.equal((await post('127.0.0.1')).scheme,'https');
+});
+
 test('bind errors distinguish occupied ports, system restrictions and absent tunnel addresses without raw error text',()=>{
  const mapping={...rule(3001),upstream:{host:'127.0.0.1',port:3001,scheme:'http'}};
  for(const code of ['EADDRINUSE','EACCES','EADDRNOTAVAIL']) {
@@ -119,6 +131,16 @@ async function managerFixture(t,mode='normal',dependencies={}){
  },...dependencies};const manager=await createServiceManager(runtime,io);t.after(()=>manager.close());return {manager,files,runtime,io,applies:()=>applies,failGateway(error){gatewayFailure=error;}};
 }
 async function finished(manager,id){for(let i=0;i<100;i++){const task=manager.task(id);if(['completed','failed'].includes(task.status))return task;await delay(5);}throw new Error('Task did not settle');}
+test('HTTP availability waits for a matching remote renderer receipt and shares pending read-only probes',async t=>{
+ let complete,calls=0;
+ const {manager}=await managerFixture(t,'normal',{remote:async(_runtime,request)=>{assert.equal(request.kind,'services.status');calls++;return new Promise(resolve=>{complete=resolve;});}});
+ assert.equal((await manager.get()).capabilities.publicHttp,false);
+ assert.equal((await manager.get()).capabilities.publicHttp,false);assert.equal(calls,1);
+ complete({status:'status',capability:'services-v1',revision:0,publicHttp:true});await delay(0);
+ assert.equal((await manager.get()).capabilities.publicHttp,true);assert.equal(calls,1);
+ const legacy=await managerFixture(t);assert.equal((await legacy.manager.get()).capabilities.publicHttp,false);await delay(0);
+ assert.equal((await legacy.manager.get()).capabilities.publicHttp,false);
+});
 test('service manager is idempotent, checks revision, and reconciles a lost Domestic success reply',async t=>{
  const {manager,applies}=await managerFixture(t,'lost-response'),input={expectedRevision:0,requestId:'request-first',services:[rule()]};
  await manager.put(input);assert.equal((await finished(manager,input.requestId)).status,'completed');

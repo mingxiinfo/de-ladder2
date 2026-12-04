@@ -115,7 +115,7 @@ export async function prepareRuntime({profile:input,coreDir,postgresDir,adminAcc
   if(typeof copyArtifacts!=='boolean')throw new Error('制品复制模式必须为布尔值。');
   if(profile.internal.runtime!=='native')throw new Error('此原生运行入口不用于 Docker。');
   if(({win32:'windows',linux:'linux',darwin:'macos'})[process.platform]!==profile.internal.os)throw new Error('运行目标系统与当前机器不一致。');
-  if(profile.access.tls.mode!=='private-ca')throw new Error('当前原生初始化仅接通部署专属 CA。');
+  if(!['private-ca','letsencrypt'].includes(profile.access.tls.mode))throw new Error('当前原生初始化支持部署专属 CA 或公网域名自动证书。');
   if(typeof adminAccount!=='string'||!/^[a-zA-Z][a-zA-Z0-9_.-]{2,63}$/.test(adminAccount))throw new Error('管理员账号需为 3–64 位字母、数字、点、下划线或连字符。');
   if(typeof adminPassword!=='string'||adminPassword.length<8||adminPassword.length>128)throw new Error('初始管理员密码需为 8–128 位。');
   const sourceCore=await realpath(resolve(coreDir)),sourcePostgres=await realpath(resolve(postgresDir));

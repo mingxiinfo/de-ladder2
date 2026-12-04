@@ -42,11 +42,12 @@ export function importClientProfile(input,caPem=input?.trust?.caPem,{now=Date.no
   if(!ca.ca||!ca.verify(ca.publicKey)||Date.parse(ca.validFrom)>now||Date.parse(ca.validTo)<=now)throw new Error('The profile CA must be a valid self-signed trust anchor');
   const pin=fingerprint(input.trust?.caFingerprint);
   if(!/^[a-f0-9]{64}$/.test(pin)||pin!==fingerprint(ca.fingerprint256))throw new Error('The CA does not match the profile fingerprint');
+  if(input.trust?.publicTls!==undefined&&!['system','deployment-ca'].includes(input.trust.publicTls))throw new Error('Unsupported public TLS trust mode');
   const profile=freeze({schemaVersion:1,kind:input.kind,deploymentId:input.deploymentId,
     config:{productId:'mx-h2i',bootstrapApiBaseUrl:origin.origin,internalApiBaseUrl:origin.origin,sdkGatewayBaseUrl:origin.origin,
       domesticRelayHost:config.domesticRelayHost,domesticRelayPort:config.domesticRelayPort,splitDnsDomains:dns.matchDomains[0],routePathPreference:'relay',...(apiAddresses?{apiAddresses:[...apiAddresses]}:{})},
     identity:{issuer:input.identity.issuer},network:{subnet:network.subnet,clientSubnet:network.clientSubnet,internalAddress:network.internalAddress,
-      domesticAddress:network.domesticAddress,lanCidrs:[...network.lanCidrs]},dns:{server:dns.server,port:53,matchDomains:[...dns.matchDomains]},trust:{caFingerprint:pin}});
+      domesticAddress:network.domesticAddress,lanCidrs:[...network.lanCidrs]},dns:{server:dns.server,port:53,matchDomains:[...dns.matchDomains]},trust:{caFingerprint:pin,...(input.trust?.publicTls?{publicTls:input.trust.publicTls}:{})}});
   return Object.freeze({profile,caPem:ca.toString(),profileId:createHash('sha256').update(JSON.stringify(profile)).digest('hex')});
 }
 

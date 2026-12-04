@@ -89,6 +89,58 @@ test('reload resumes real task polling and only appliedServices establishes appl
   assert.equal(serviceState(item, snapshot({ services: [item], task: { status: 'completed' } }), [item]).label, '待应用', 'task completion alone never implies applied');
 });
 
+test('idle service page completes a pending HTTP capability check using reads only', async () => {
+  let reads = 0;
+  const model = createServicesController({ request: async (_path, options) => {
+    assert.equal(options.method, 'GET'); reads++;
+    return snapshot({ capabilities: { protocols: ['http'], publicHttp: reads > 1, publicHttpStatus: reads > 1 ? 'confirmed' : 'checking' } });
+  } });
+  await model.load(); assert.equal(model.state.snapshot.capabilities.publicHttp, false);
+  await model.poll(); assert.equal(model.state.snapshot.capabilities.publicHttp, true); assert.equal(reads, 2);
+  await model.poll(); assert.equal(reads, 2); model.dispose();
+});
+
+test('a delayed capability read cannot erase a newly accepted service and its task', async () => {
+  let reads = 0, completeRead;
+  const model = createServicesController({ makeRequestId: () => 'request-new', request: async (_path, options) => {
+    if (options.method === 'PUT') return { taskId: 'request-new', revision: 1 };
+    if (++reads === 1) return snapshot();
+    return new Promise(resolve => { completeRead = resolve; });
+  } });
+  await model.load();
+  const staleRead = model.load({ quiet: true });
+  model.setServices([service()]); assert.equal(await model.save(), true);
+  completeRead(snapshot()); await staleRead;
+  assert.equal(model.state.snapshot.revision, 1); assert.equal(model.state.snapshot.task.taskId, 'request-new');
+  assert.equal(model.state.draft[0].id, 'workspace'); assert.equal(model.state.dirty, false);
+});
+
+test('a read during a pending write cannot consume the request before its PUT response', async () => {
+  let reads = 0, completeRead, completeWrite;
+  const model = createServicesController({ makeRequestId: () => 'request-new', request: async (_path, options) => {
+    if (options.method === 'PUT') return new Promise(resolve => { completeWrite = resolve; });
+    if (++reads === 1) return snapshot();
+    return new Promise(resolve => { completeRead = resolve; });
+  } });
+  await model.load(); const read = model.load({ quiet: true });
+  model.setServices([service()]); const write = model.save();
+  completeRead(snapshot({ revision: 1, services: [service()], task: { id: 'request-new', status: 'running' } })); await read;
+  completeWrite({ taskId: 'request-new', revision: 1 });
+  assert.equal(await write, true); assert.equal(model.state.uncertain, false); assert.equal(model.state.error, '');
+  assert.equal(model.state.draft[0].id, 'workspace');
+});
+
+test('an old task response cannot replace a newer task loaded by refresh', async () => {
+  let current = snapshot({ revision: 1, task: { taskId: 'old-task', status: 'running' } }), completePoll;
+  const model = createServicesController({ request: async path => path.includes('/tasks/')
+    ? new Promise(resolve => { completePoll = resolve; }) : clone(current) });
+  await model.load(); const polling = model.poll();
+  current = snapshot({ revision: 2, services: [service()], task: { taskId: 'new-task', status: 'running' } });
+  await model.load(); completePoll({ taskId: 'old-task', status: 'running' }); await polling;
+  assert.equal(model.state.snapshot.revision, 2); assert.equal(model.state.snapshot.task.taskId, 'new-task');
+  assert.equal(model.state.snapshot.task.status, 'running');
+});
+
 test('failed and deleted mappings retain their actual applied configuration', () => {
   const item = service(), changed = service({ internalPort: 19000 });
   const current = snapshot({ revision: 2, appliedRevision: 1, services: [changed], appliedServices: [item], task: { status: 'failed' } });
@@ -159,8 +211,66 @@ test('mounted form links Domestic to the business port until overridden and subm
   dom.field('domesticPort').value = '18444'; await dom.field('domesticPort').emit('input'); dom.field('upstreamPort').value = '18082'; await dom.field('upstreamPort').emit('input'); assert.equal(dom.field('domesticPort').value, '18444');
   dom.field('internalPort').value = '18082'; await dom.field('internalPort').emit('input'); assert.equal(dom.field('domesticPort').value, '18444');
   dom.field('access').value = 'public'; await dom.field('access').emit('change'); assert.equal(dom.role('public-note').hidden, false);
+  assert.match(dom.role('public-note').textContent, /云安全组和 Domestic 主机防火墙中放行 TCP 18444 入站/);
+  assert.doesNotMatch(dom.role('public-note').textContent, /18082/);
   await dom.role('editor').emit('submit'); assert.equal(writes.length, 1); assert.equal(writes[0].services[0].internalPort, 18082); assert.equal(writes[0].services[0].domesticPort, 18444);
   assert.equal(writes[0].services[0].upstream.host, '127.0.0.1'); assert.equal(dom.role('editor').hidden, true); assert.match(dom.role('list').textContent, /待应用/); assert.doesNotMatch(dom.role('list').textContent, /已应用/);
+});
+
+test('refreshing a newer revision preserves an open editor but blocks overwriting other-window changes', async t => {
+  const dom = domFixture(), writes = [];
+  let current = snapshot({ revision: 1, appliedRevision: 1, services: [service()], appliedServices: [service()] });
+  const ui = mountServices(dom.root, { session: { authenticated: true, canManage: true }, pollInterval: 60000,
+    request: async (_path, options) => { if (options.method === 'GET') return clone(current); writes.push(options.body); return { taskId: 'unexpected', revision: 3 }; } });
+  t.after(() => ui.destroy()); await ui.ready;
+  assert.equal(ui.edit(service()), true); dom.field('name').value = '本页未提交名称';
+  const external = service({ domesticPort: 24000, name: '其他窗口' });
+  current = snapshot({ revision: 2, appliedRevision: 2, services: [external], appliedServices: [external] });
+  await ui.refresh();
+  assert.equal(dom.field('name').value, '本页未提交名称'); assert.equal(dom.role('editor').hidden, false);
+  assert.equal(dom.role('form-save').disabled, true); assert.equal(dom.role('form-error').hidden, false);
+  assert.match(dom.role('form-error').textContent, /配置.*更新.*输入.*保留/);
+  await dom.role('editor').emit('submit'); assert.equal(writes.length, 0);
+  await dom.root.emit('click', dom.action('cancel'));
+  assert.equal(ui.edit(external), true); assert.equal(dom.role('form-save').disabled, false);
+  assert.equal(Number(dom.field('domesticPort').value), 24000);
+});
+
+test('a read-detected draft conflict displays its explanation even without an HTTP error', async t => {
+  const dom = domFixture(); let current = snapshot();
+  const ui = mountServices(dom.root, { session: { authenticated: true, canManage: true }, pollInterval: 60000, request: async () => clone(current) });
+  t.after(() => ui.destroy()); await ui.ready; ui.controller.setServices([service({ name: '本页草稿' })]);
+  current = snapshot({ revision: 1, services: [service({ name: '其他窗口' })] }); await ui.refresh();
+  assert.equal(ui.controller.state.conflict, true); assert.equal(dom.role('error').hidden, false);
+  assert.match(dom.role('error-message').textContent, /其他窗口更新.*草稿已保留/);
+  assert.equal(dom.role('conflict-actions').hidden, false);
+});
+
+test('public firewall reminder follows the edited Domestic port and transport without using the upstream port', async t => {
+  const dom = domFixture();
+  const ui = mountServices(dom.root, { session: { authenticated: true, canManage: true }, pollInterval: 60000,
+    request: async () => snapshot({ capabilities: { protocols: ['http', 'tcp', 'udp'], publicHttp: true, autoInternalPort: true } }) });
+  t.after(() => ui.destroy()); await ui.ready; await dom.root.emit('click', dom.action('add'));
+  dom.field('upstreamPort').value = '3001'; await dom.field('upstreamPort').emit('input');
+  dom.field('access').value = 'public'; await dom.field('access').emit('change');
+  assert.match(dom.role('public-note').textContent, /放行 TCP 3001 入站/);
+  assert.match(dom.role('public-note').textContent, /同一端口支持 HTTP 和 HTTPS（含 WebSocket）/);
+  assert.match(dom.role('public-note').textContent, /业务自身.*登录与权限控制；网关不会代替业务登录/);
+  dom.field('domesticPort').value = '23001'; await dom.field('domesticPort').emit('input');
+  dom.field('upstreamPort').value = '3002'; await dom.field('upstreamPort').emit('input');
+  assert.match(dom.role('public-note').textContent, /云安全组和 Domestic 主机防火墙中放行 TCP 23001 入站/);
+  assert.doesNotMatch(dom.role('public-note').textContent, /\b3002\b/);
+  dom.field('protocol').value = 'udp'; await dom.field('protocol').emit('change');
+  assert.match(dom.role('public-note').textContent, /放行 UDP 23001 入站/);
+  assert.doesNotMatch(dom.role('public-note').textContent, /TCP|HTTPS/);
+  dom.field('domesticPort').value = ''; await dom.field('domesticPort').emit('input');
+  assert.match(dom.role('public-note').textContent, /请先填写有效的 Domestic 公网端口.*对应 UDP 入站端口/);
+  assert.doesNotMatch(dom.role('public-note').textContent, /23001|3002|NaN|放行 UDP 0/);
+  dom.field('domesticPort').value = '24001'; await dom.field('domesticPort').emit('input');
+  dom.field('protocol').value = 'tcp'; await dom.field('protocol').emit('change');
+  assert.match(dom.role('public-note').textContent, /放行 TCP 24001 入站/);
+  dom.field('access').value = 'h2i'; await dom.field('access').emit('change');
+  assert.equal(dom.role('public-note').hidden, true);
 });
 
 test('same-port advice is nonblocking, preserves the existing business and keeps Domestic override semantics', async t => {
@@ -187,7 +297,7 @@ test('same-port advice is nonblocking, preserves the existing business and keeps
   assert.equal(dom.field('domesticPort').value, '3001'); assert.equal(dom.field('upstreamPort').value, '3001');
   dom.field('access').value = 'public'; await dom.field('access').emit('change');
   assert.match(dom.role('public-note').textContent, /HTTPS.*本机业务使用 HTTP/);
-  assert.match(dom.role('public-note').textContent, /https:\/\/公网地址:Domestic端口/);
+  assert.match(dom.role('public-note').textContent, /HTTP 支持需更新网关组件并核对公网状态/);
   dom.field('protocol').value = 'tcp'; await dom.field('protocol').emit('change');
   assert.doesNotMatch(dom.role('public-note').textContent, /HTTPS/);
 });

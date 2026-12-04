@@ -117,9 +117,9 @@ export class RuntimeController {
   async #upgrades() {
     if (this.#upgradeOps) return this.#upgradeOps;
     if (this.dependencies.upgradeOperations) return this.#upgradeOps = this.dependencies.upgradeOperations;
-    const [windows, domestic] = await Promise.all([this.#services(), import('../../launcher-runtime/src/domestic-services-install.mjs')]);
-    if (typeof windows.upgradeWindowsRuntime !== 'function' || typeof domestic.installDomesticServicesController !== 'function') throw requestError(503, '当前运行包未包含完整的网关更新组件。');
-    return this.#upgradeOps = { upgradeWindowsRuntime: windows.upgradeWindowsRuntime, installDomesticServicesController: domestic.installDomesticServicesController };
+    const [windows, domestic, entry] = await Promise.all([this.#services(), import('../../launcher-runtime/src/domestic-services-install.mjs'), import('../../launcher-runtime/src/domestic-nginx-repair.mjs')]);
+    if (typeof windows.upgradeWindowsRuntime !== 'function' || typeof domestic.installDomesticServicesController !== 'function' || typeof entry.repairDomesticNginx !== 'function') throw requestError(503, '当前运行包未包含完整的网关更新组件。');
+    return this.#upgradeOps = { upgradeWindowsRuntime: windows.upgradeWindowsRuntime, installDomesticServicesController: domestic.installDomesticServicesController, repairDomesticNginx: entry.repairDomesticNginx };
   }
   async #owned() {
     const reference = this.#reference;
@@ -250,7 +250,7 @@ export class RuntimeController {
         service = { installed: null, owned: false, state: 'Unknown', ready: false };
       }
     }
-    const eligible = saved.profile?.internal.os === localOs && saved.profile?.internal.runtime === 'native' && saved.profile?.access.tls.mode === 'private-ca';
+    const eligible = saved.profile?.internal.os === localOs && saved.profile?.internal.runtime === 'native' && ['private-ca', 'letsencrypt'].includes(saved.profile?.access.tls.mode);
     const available = this.#available && !this.#closing && !this.runner.taskError;
     const busy = Boolean(this.#active);
     const reason = this.#reason || (saved.profile && !eligible ? '本机运行入口需要当前系统、原生服务及部署专属证书配置。' : null);
@@ -329,6 +329,13 @@ export class RuntimeController {
     return operations.nativeAdminToken(config);
   }
   async services() { const { config, operations } = await this.#adminContext(); return operations.requestServices(config, { method: 'GET' }); }
+  async pairing(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !['action', 'expectedRevision'].includes(key))
+        || !['status', 'create', 'revoke'].includes(body.action) || !Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 1) throw requestError(400, '配对请求无效。');
+    const { config, saved, operations } = await this.#adminContext();
+    if (saved.revision !== body.expectedRevision) throw new ConflictError('配置已变化，请刷新后重新配对。');
+    return operations.requestServices(config, { resource: 'pairing', method: { status: 'GET', create: 'POST', revoke: 'DELETE' }[body.action], ...(body.action === 'create' ? { body: {} } : {}) });
+  }
   async serviceTask(id) {
     if (!validServiceTaskId(id)) throw requestError(400, '服务任务标识无效。');
     const { config, operations } = await this.#adminContext(); return operations.requestServices(config, { method: 'GET', taskId: id });
@@ -382,6 +389,13 @@ export class RuntimeController {
           try {
             if (this.#closing) throw new Error('Bootstrap closing');
             this.#phase = 'upgrading-gateway'; current.status = 'running'; await publish();
+            current.title = '更新公网管理入口与配对路由'; await publish();
+            const entry = await ops.repairDomesticNginx(profile, { apply: true, signal, ...(credentials.sshPassword ? { sshPassword: credentials.sshPassword } : {}) });
+            if (!['repaired', 'already-current'].includes(entry?.status) || entry.stage !== 'complete') {
+              current.status = entry?.status === 'unknown' ? 'unknown' : 'failed';
+              throw Object.assign(new Error('公网管理入口更新未确认，本机后台尚未更新，请核对远端记录后重试。'), { code: 'TASK_PUBLIC', diagnosticCode: 'GATEWAY_ENTRY_UPGRADE_FAILED' });
+            }
+            current.title = '更新公网服务控制组件'; await publish();
             const remote = await ops.installDomesticServicesController(profile, { apply: true, signal, ...(credentials.sshPassword ? { sshPassword: credentials.sshPassword } : {}) });
             if (!['installed', 'already-current'].includes(remote?.status) || remote.stage !== 'complete') {
               current.status = remote?.status === 'unknown' ? 'unknown' : 'failed';
@@ -421,7 +435,7 @@ export class RuntimeController {
       // An accepted request never reuses a subsequently supplied password, including after a restart.
       if ((await this.state.tasks()).some(task => task.requestId === body.requestId)) return this.runner.submit(metadata, async () => { throw new Error('Existing task must not execute again'); });
       if (this.#active) throw new ConflictError('另一个本机服务任务正在执行，请等待完成。');
-      if (action !== 'stop' && (profile.internal.os !== localOs || profile.internal.runtime !== 'native' || profile.access.tls.mode !== 'private-ca')) throw requestError(422, '本机运行入口需要当前系统、原生服务及部署专属证书配置。');
+      if (action !== 'stop' && (profile.internal.os !== localOs || profile.internal.runtime !== 'native' || !['private-ca', 'letsencrypt'].includes(profile.access.tls.mode))) throw requestError(422, '本机运行入口需要当前系统、原生服务及部署专属证书配置。');
       if (action === 'prepare') {
         if (this.#handle) throw new ConflictError('请先停止本机服务。');
         if (this.#reference && (await this.#owned()).serviceInstall) throw new ConflictError('系统服务已接管，无需再次准备。');

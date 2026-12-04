@@ -13,10 +13,15 @@ import { InstallController } from './install-controller.mjs';
 import { SshCredentials } from './ssh-credentials.mjs';
 import { ElevationRuntime, assertElevationIdle } from './windows-elevation.mjs';
 import { collectDiagnostics } from './diagnostics.mjs';
+import { hostname } from 'node:os';
+import { checkDomain } from './domain-guidance.mjs';
+import { createDemoService } from '../../launcher-runtime/src/demo-service.mjs';
+import { extensionCatalog } from '../../launcher-runtime/src/extension-manifest.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/product-features.js', ['product-features.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/assets/qpjoy-mark.svg', ['assets/qpjoy-mark.svg', 'image/svg+xml']]
 ]);
@@ -122,6 +127,7 @@ export async function startBootstrapServer({ stateDir, port = 18089,
   const installation = new InstallController(state, tasks, runtime);
   const sshAccess = new SshAccess(state, runtime, sshDependencies);
   const sshCredentials = new SshCredentials(stateDir, credentialDependencies);
+  const demo = createDemoService();
   let origin, instance, shuttingDown = false;
   // This proves a live endpoint matches its local descriptor; it never authorizes API access.
   const probeKey = randomBytes(32).toString('hex');
@@ -213,8 +219,10 @@ export async function startBootstrapServer({ stateDir, port = 18089,
         const installState = await installation.snapshot(saved, runtimeState);
         return json(response, 200, { ...saved, setup: await state.setup(), sshCredential: await sshCredentials.status(saved.profile), elevation: runtime.elevationStatus?.() ?? { available: false, elevated: false, requesting: false }, capabilities: { ...capabilities, installation: installState.capabilities.available, sshPassword: true, sshHostKey: true, siteOpenvpn: runtimeState.capabilities.siteOpenvpn }, runtime: runtimeState,
           installation: installState, tasks: (await state.tasks()).slice(0, 50), taskError: tasks.taskError || installation.taskError,
-          platform: process.platform, architecture: process.arch, instance });
+          platform: process.platform, architecture: process.arch, device: { name: hostname(), id: saved.profile?.internal.id ?? null }, demo: demo.status(), instance });
       }
+      if (request.method === 'GET' && url.pathname === '/api/demo') return json(response, 200, demo.status());
+      if (request.method === 'GET' && url.pathname === '/api/extensions') return json(response, 200, { extensions: extensionCatalog(), installationAvailable: false });
       if (request.method === 'GET' && url.pathname === '/api/runtime/client-profile') {
         return json(response, 200, await runtime.clientProfile());
       }
@@ -234,6 +242,27 @@ export async function startBootstrapServer({ stateDir, port = 18089,
       if (['POST', 'PUT'].includes(request.method)) {
         const body = await jsonBody(request);
         if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, '请求格式无效。');
+        if (request.method === 'POST' && url.pathname === '/api/domain/check') {
+          if (url.search || Object.keys(body).some(key => key !== 'profile')) throw new HttpError(400, 'DNS 检查参数无效。');
+          // DNS inspection does not request a certificate or require accepting its terms.
+          const automatic = body.profile?.access?.tls?.mode === 'letsencrypt';
+          const input = automatic ? { ...body.profile, access: { ...body.profile.access, tls: { mode: 'private-ca' } } } : body.profile;
+          const profile = checked(input); if (automatic) profile.access.tls = { mode: 'letsencrypt' };
+          return json(response, 200, await checkDomain(profile));
+        }
+        if (request.method === 'POST' && ['/api/demo/start', '/api/demo/restart', '/api/demo/stop'].includes(url.pathname)) {
+          const action = url.pathname.split('/').at(-1);
+          if (url.search || Object.keys(body).some(key => key !== 'port') || action === 'stop' && Object.keys(body).length
+              || action === 'restart' && !Object.hasOwn(body, 'port')) throw new HttpError(400, 'Demo 参数无效。');
+          return json(response, 200, await mutate(() => demo[action](body)));
+        }
+        if (request.method === 'POST' && url.pathname === '/api/runtime/pairing') {
+          if (url.search) throw new HttpError(400, '配对接口不接受连接参数。');
+          return await mutate(async () => {
+            await idleSettings(); const pairing = await runtime.pairing(body);
+            try { json(response, 200, pairing); } finally { if (pairing.password) pairing.password = ''; }
+          });
+        }
         if (request.method === 'PUT' && url.pathname === '/api/runtime/services') {
           if (url.search) throw new HttpError(400, '服务接口不接受连接参数。');
           return json(response, 202, await mutate(async () => { await idleSettings(); return runtime.saveServices(body); }));
@@ -377,7 +406,7 @@ export async function startBootstrapServer({ stateDir, port = 18089,
         // then close these otherwise unbounded sockets before releasing the state lock.
         server.closeAllConnections();
         await closed;
-        try { await installation.settled(); await tasks.settled(); await runtime.close(); }
+        try { await demo.stop(); await installation.settled(); await tasks.settled(); await runtime.close(); }
         finally { try { await sshCredentials.close(); await state.settled(); await removeInstance(stateDir, instance.instanceId); } finally { await unlock(); } }
       })();
       return closing;

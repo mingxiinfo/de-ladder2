@@ -5,6 +5,7 @@ import { serviceReservedPorts } from './service-rules.mjs';
 import { runDomesticSsh } from './domestic-install.mjs';
 import { NGINX_REPAIR_PROGRAM } from './domestic-nginx-repair.mjs';
 import { SERVICES_DISPATCHER, SERVICES_EXECUTOR } from './domestic-services-controller.mjs';
+import { publicCertificatePaths } from './domestic-certificate.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const invalid = () => Object.assign(new Error('Domestic 服务控制升级参数无效。'), { code: 'DOMESTIC_SERVICES_INSTALL_INVALID' });
@@ -20,6 +21,7 @@ export function buildDomesticServicesControllerInvocation(input, { apply = false
     internalAddress: p.network.internalAddress, domesticAddress: p.network.domesticAddress, clientSubnet: p.network.clientSubnet, wireguardPort: p.network.endpoint.port,
     profileHash: hash(JSON.stringify(p)), sshUser: p.domestic.ssh.user, site: p.network.site ?? null,
     publicHost: url.host, tlsName: `launcher.${p.access.dns.zone}`, reserved: serviceReservedPorts(p),
+    publicCertificate: publicCertificatePaths(p, root),
     dispatcher: SERVICES_DISPATCHER, executor: SERVICES_EXECUTOR, restoreCommand: `/usr/bin/python3 -I -B ${root}/current/services-sync.py --restore` };
   const program = `EXPECTED = __import__('json').loads(__import__('base64').b64decode('${Buffer.from(JSON.stringify(settings)).toString('base64')}'))\n${SERVICES_UPGRADE_PROGRAM}`;
   const script = 'set -eu\numask 077\nif [ "$(id -u)" = 0 ]; then exec /usr/bin/python3 -I -B -; fi\nexec sudo -n /usr/bin/python3 -I -B -\n';
@@ -56,14 +58,17 @@ def materials(manifest,contents):
     base=contents['peer-sync-base.py'] if present else contents['peer-sync.py']
     policy={'schemaVersion':1,'capability':'services-v1','deploymentId':e['deploymentId'],'profileHash':e['profileHash'],
         'root':root,'suffix':suffix,'interface':iface,'siteInterface':'qpo-'+suffix if e['site'] else iface,
-        'internalAddress':e['internalAddress'],'domesticAddress':e['domesticAddress'],'publicHostname':e['hostname'],'publicHost':e['publicHost'],'tlsName':e['tlsName'],
+        'internalAddress':e['internalAddress'],'domesticAddress':e['domesticAddress'],'publicHostname':e['hostname'],'publicHost':e['publicHost'],'tlsName':e['tlsName'],'publicCertificate':e['publicCertificate'],
         'reserved':e['reserved'],'natPosition':2 if peer.get('dnsForwarding') else 1,'peerBaseHash':digest(base),'peerGate':{'chain':peer['gateChain'],'forward':peer['forwardChain'],'comment':peer['gateComment']}}
     extra={'peer-sync-base.py':base,'services-policy.json':encoded(policy),'services-sync.py':e['executor'].encode()}
     new=dict(contents)
     if present:
         require(contents['peer-sync.py']==e['dispatcher'].encode())
-        for name,value in extra.items(): require(contents.get(name)==value)
+        existing=decoded(contents['services-policy.json'])
+        require({key:value for key,value in existing.items() if key!='publicCertificate'}=={key:value for key,value in policy.items() if key!='publicCertificate'})
+        require(existing.get('publicCertificate',e['publicCertificate'])==e['publicCertificate'])
         require(contents['network-start.sh'].endswith((e['restoreCommand']+'\n').encode()))
+        new.update(extra)
     else:
         require(not any(name.startswith('services-') or name=='peer-sync-base.py' for name in contents))
         require(b'services-sync.py' not in contents['network-start.sh'])
@@ -84,6 +89,17 @@ def service_state(root):
         require(not (state/'pending.json').exists() and not (state/'pending.json').is_symlink())
     else: require(not pathlib.Path('/etc/nginx/conf.d/qpjoy-'+EXPECTED['suffix']+'-services.conf').exists() and not pathlib.Path('/etc/nginx/conf.d/qpjoy-'+EXPECTED['suffix']+'-services.conf').is_symlink())
 
+def service_upgrade(root,release):
+    # The new fixed reader verifies both prior v1 and current v2 service bytes.
+    # It never executes caller-supplied code or changes firewall/tunnel state.
+    module={'__name__':'qpjoy_upgrade_services','__file__':str(release/'services-sync.py')}
+    exec(EXPECTED['executor'],module)
+    state_file=root/'services'/'state.json'
+    if not state_file.exists(): return module,None,None,None
+    raw=read_owned(state_file,0o600);p=module['policy']();state,config=module['load_state'](p)
+    module['peer_gate'](p);module['check_hooks'](config)
+    return module,raw,state,config
+
 def publish_controller(root,manifest,contents,modes):
     updated,new,raw,new_id=materials(manifest,contents);target=root/'releases'/new_id
     if target.exists() or target.is_symlink():
@@ -99,7 +115,7 @@ def publish_controller(root,manifest,contents,modes):
         if stage.exists(): shutil.rmtree(stage)
 
 def install():
-    e=EXPECTED;root=pathlib.Path(e['root']);old_id='0'*64;new_id=old_id;changed=False;lock=None;stage='ownership'
+    e=EXPECTED;root=pathlib.Path(e['root']);old_id='0'*64;new_id=old_id;changed=False;lock=None;stage='ownership';service_changed=False
     try:
         require(os.geteuid()==0);ancestors(root);directory(root,True);directory(root/'releases',True)
         require(read_owned(root/'owner',0o600)==('QPJOY_DEPLOYMENT_V1:'+e['deploymentId']+'\n').encode())
@@ -113,15 +129,27 @@ def install():
         if journal.exists() or journal.is_symlink(): require(decoded(read_owned(journal,0o600)).get('status') in ['installed','already-current','rolled-back','preflight-blocked'])
         stage='service-links';before=verify_links(root,manifest,contents);service_state(root)
         stage='controller-materials';new_id=materials(manifest,contents)[3]
+        services,service_raw,service_before,service_config=service_upgrade(root,old)
         if not e['apply']: return 'planned',old_id,new_id,'complete'
         if old_id==new_id:
             # Does not replay firewall changes for an already installed controller.
             require((root/'services').exists());unchanged_services(before);return 'already-current',old_id,new_id,'complete'
-        require(not (root/'services'/'state.json').exists() and not (root/'services'/'current').exists() and not (root/'services'/'current').is_symlink())
+        if service_before is None: require(not (root/'services'/'current').exists() and not (root/'services'/'current').is_symlink())
         stage='publish';target,new_id=publish_controller(root,manifest,contents,modes)
-        record={'schemaVersion':1,'deploymentId':e['deploymentId'],'oldReleaseId':old_id,'releaseId':new_id,'status':'pending'};atomic_file(journal,encoded(record))
+        record={'schemaVersion':1,'deploymentId':e['deploymentId'],'oldReleaseId':old_id,'releaseId':new_id,'status':'pending',
+            'previousServiceState':service_before};atomic_file(journal,encoded(record))
         trusted_link(current,old);changed=True;switch_current(root,target)
-        stage='initialize';command(['/usr/bin/python3','-I','-B',str(target/'services-sync.py'),'--restore'])
+        stage='initialize'
+        if service_before is None: command(['/usr/bin/python3','-I','-B',str(target/'services-sync.py'),'--restore'])
+        elif service_before.get('rendererVersion')!=2:
+            p=services['policy']();desired=services['render'](p,service_before['services'],service_before['generation'])
+            require(desired['firewall']==service_config['firewall'])
+            previous_target=services['state_target'](service_before);published=services['publish'](service_before,desired)
+            services['trusted_link'](root/'services'/'current',previous_target);service_changed=True
+            services['switch'](root/'services'/'current',published)
+            command(['/usr/sbin/nginx','-t']);command(['/usr/bin/systemctl','reload','nginx.service'])
+            services['atomic'](root/'services'/'state.json',services['compact']({**service_before,'rendererVersion':2}).encode())
+            services['load_state'](p);services['check_hooks'](desired)
         service_state(root);unchanged_services(before);trusted_link(current,target)
         stage='commit';new_receipt=dict(receipt);new_receipt['releaseId']=new_id;atomic_file(root/'receipt.json',encoded(new_receipt))
         record['status']='installed';atomic_file(journal,encoded(record));return 'installed',old_id,new_id,'complete'
@@ -130,7 +158,11 @@ def install():
         if changed:
             outcome='rollback-failed'
             try:
+                if service_changed:
+                    services['switch'](root/'services'/'current',previous_target)
+                    services['atomic'](root/'services'/'state.json',service_raw)
                 trusted_link(root/'current',root/'releases'/new_id);switch_current(root,old);atomic_file(root/'receipt.json',old_receipt)
+                if service_changed: command(['/usr/sbin/nginx','-t']);command(['/usr/bin/systemctl','reload','nginx.service'])
                 unchanged_services(before);outcome='rolled-back'
             except Exception: pass
             try: atomic_file(root/'services-controller-upgrade.json',encoded({'schemaVersion':1,'deploymentId':e['deploymentId'],'oldReleaseId':old_id,'releaseId':new_id,'status':outcome,'stage':stage}))

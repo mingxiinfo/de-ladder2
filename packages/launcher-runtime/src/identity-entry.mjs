@@ -9,6 +9,7 @@ import { authorizeNativeAdmin } from './admin-access.mjs';
 import { createNativeAdminHandler, brandIdentityResponse } from './admin-pages.mjs';
 import { NativeAdminError } from './admin-request.mjs';
 import { createNativeServicesHandler } from './native-services-api.mjs';
+import { createNativePairingHandler } from './native-pairing-api.mjs';
 
 const config=await json(process.env.MX_NATIVE_RUNTIME_CONFIG);
 const {profile,secrets,pki}=config;
@@ -27,10 +28,11 @@ const originalIdentityHandler=server.listeners('request')[0];
 if(typeof originalIdentityHandler!=='function'||server.listenerCount('request')!==1)throw new Error('Native Identity request hook is unavailable');
 const nativeAdmin=createNativeAdminHandler(config);
 const nativeServices=await createNativeServicesHandler(config,{authorize:authorizeNativeAdmin});
+const nativePairing=await createNativePairingHandler(config,{authorize:authorizeNativeAdmin});
 server.removeAllListeners('request');
 server.on('request',(req,res)=>{
   void (async()=>{
-    if(await nativeAdmin(req,res)||await nativeServices(req,res))return;
+    if(await nativeAdmin(req,res)||await nativeServices(req,res)||await nativePairing(req,res))return;
     const path=(req.url||'').split('?')[0];
     // Existing v1 BFF APIs remain available to current personal administrators;
     // token-based emergency sessions are not a native product login method.

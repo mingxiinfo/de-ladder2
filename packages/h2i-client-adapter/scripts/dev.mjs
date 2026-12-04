@@ -4,6 +4,7 @@ import { dirname,resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { access } from 'node:fs/promises';
 import { buildClientEngines } from './build-engines.mjs';
+import { prepareMacClientResources } from './mac-resources.mjs';
 import { clientRuntimeMode,clientDevelopmentHelp } from '../src/runtime-mode.mjs';
 const repo=resolve(dirname(fileURLToPath(import.meta.url)),'../../..');
 
@@ -21,6 +22,7 @@ export async function startClientDevelopment(args=process.argv.slice(2)){
   if(help){console.log(clientDevelopmentHelp);return;}
   let electron;try{electron=require('electron');await access(electron);}catch{throw new Error('请先运行 npm run setup:desktop 安装当前系统的 Electron。');}
   if(!sourceRoot)await buildClientEngines();
+  if(process.platform==='darwin')await prepareMacClientResources();
   console.log('QP Tunnel Connect：本仓库客户端开发模式');
   console.log(sourceRoot?'兼容模式：只读使用显式 v1 构建制品。':'使用本仓已校验的 Core/WireGuard 构建制品。');
   const env=developmentEnvironment();

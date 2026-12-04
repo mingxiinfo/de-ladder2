@@ -28,6 +28,12 @@ function runPython(program, data) { const result=spawnSync(python,['-I','-B','-X
 test('public service renderer preserves H2I gate, explicit HTTPS trust and transport port isolation',()=>{
   const rendered=renderDomesticServices(profile,rules);
   assert.match(rendered.nginx,/listen 8443 ssl/);assert.doesNotMatch(rendered.nginx,/listen 8081/);
+  assert.match(rendered.nginx,/error_page 497 = @plain_http;/);
+  assert.match(rendered.nginx,/location @plain_http \{/);
+  assert.match(rendered.nginx,/location @plain_http \{[\s\S]*?proxy_set_header X-Forwarded-Proto http;/);
+  assert.match(rendered.nginx,/location \/ \{[\s\S]*?proxy_set_header X-Forwarded-Proto https;/);
+  assert.equal((rendered.nginx.match(/proxy_set_header Upgrade \$http_upgrade;/g)||[]).length,2);
+  assert.doesNotMatch(rendered.nginx,/proxy_method|proxy_pass_request_body off|error_page 497 = \/|return 30[1278]/);
   assert.match(rendered.nginx,/proxy_pass https:\/\/10\.203\.0\.2:8080;/);assert.match(rendered.nginx,/proxy_ssl_name "launcher\.lab\.internal"/);assert.match(rendered.nginx,/proxy_ssl_verify on/);
   assert.match(rendered.nginx,/proxy_set_header X-MX-Ops-Token ""/);assert.match(rendered.nginx,/proxy_set_header Upgrade \$http_upgrade/);
   assert.equal(rendered.firewall.hooks.find(h=>h.base.endsWith('DFW')).position,2);
@@ -53,7 +59,9 @@ test('dedicated key transport uses only canonical DTO and treats disconnect as u
 });
 
 test('actual Python validates canonical schema and produces byte-identical nginx/firewall materials',()=>{
-  const cases=[profile, {...profile,internal:{...profile.internal,ports:{...profile.internal.ports,dns:18453}}}].map(p=>({policy:pyPolicy(p),render:renderDomesticServices(p,rules),request:buildDomesticServicesRequest(p,{kind:'services.apply',requestId:'python-check',expectedRevision:0,revision:1,services:rules})}));
+  const cases=[profile, {...profile,internal:{...profile.internal,ports:{...profile.internal.ports,dns:18453}}},
+    {...profile,access:{...profile.access,publicBaseUrl:'https://tunnel.example.com',issuer:'https://tunnel.example.com/identity',tls:{mode:'letsencrypt',email:'admin@example.com',agreeToTerms:true}}}]
+    .map(p=>({policy:pyPolicy(p),render:renderDomesticServices(p,rules),request:buildDomesticServicesRequest(p,{kind:'services.apply',requestId:'python-check',expectedRevision:0,revision:1,services:rules})}));
   const output=runPython(String.raw`
 import sys,json,types,copy
 r=json.load(sys.stdin);sys.modules['fcntl']=types.SimpleNamespace();n={'__name__':'fixture','__file__':'/opt/qpjoy/release/a/services-sync.py'};exec(r['source'],n)
@@ -97,7 +105,7 @@ test('actual administrator upgrade copies only controller files, preserves compl
   const parent=path.resolve('.state');await mkdir(parent,{recursive:true});const directory=await mkdtemp(path.join(parent,'services-upgrade-test-'));
   t.after(async()=>{assert.ok(directory.startsWith(parent+path.sep+'services-upgrade-test-'));await rm(directory,{recursive:true,force:true});});
   const invocation=buildDomesticServicesControllerInvocation(profile),settings=JSON.parse(Buffer.from(invocation.input.match(/b64decode\('([^']+)'\)/)[1],'base64'));
-  const output=runPython(SERVICES_UPGRADE_FIXTURE,{source:SERVICES_UPGRADE_PROGRAM,directory,settings});assert.match(output,/upgrade scenarios: 7/);
+  const output=runPython(SERVICES_UPGRADE_FIXTURE,{source:SERVICES_UPGRADE_PROGRAM,directory,settings,request:request()});assert.match(output,/upgrade scenarios: 10/);
 });
 
 const SERVICES_TRANSACTION_FIXTURE=String.raw`
@@ -185,8 +193,9 @@ os.geteuid=lambda:0;links={};original_lstat=pathlib.Path.lstat;original_exists=p
 pathlib.Path.lstat=lambda p:types.SimpleNamespace(st_mode=stat.S_IFLNK|0o777,st_uid=0) if str(p) in links else original_lstat(p)
 pathlib.Path.exists=lambda p:str(p) in links or original_exists(p);pathlib.Path.is_symlink=lambda p:str(p) in links or original_islink(p)
 os.readlink=lambda p:links[str(p)] if str(p) in links else original_readlink(p)
-for scenario in ['plan','apply','initialize-failure','commit-failure','interrupted','tampered','pending']:
+for scenario in ['plan','apply','initialize-failure','commit-failure','interrupted','tampered','pending','published','published-reload-failure','published-commit-failure']:
  root=base/scenario;root.mkdir();(root/'releases').mkdir();e=copy.deepcopy(r['settings']);e['root']=str(root);e['apply']=scenario!='plan';e['restoreCommand']='/usr/bin/python3 -I -B '+str(root)+'/current/services-sync.py --restore'
+ e['publicCertificate']={'certificateFile':str(root)+'/current/server.crt','privateKeyFile':str(root)+'/current/server.key'}
  n={'EXPECTED':e,'__name__':'fixture'};exec(r['source'],n)
  n['directory']=lambda p,private=False:pathlib.Path(p);n['ancestors']=lambda p:None;n['read_owned']=lambda p,mode=None:pathlib.Path(p).read_bytes()
  n['trusted_link']=lambda p,target:n['require'](links.get(str(p))==str(target));n['switch_current']=lambda root,target:links.__setitem__(str(root/'current'),str(target))
@@ -195,22 +204,55 @@ for scenario in ['plan','apply','initialize-failure','commit-failure','interrupt
  contents={name:('owned fixture '+name+'\n').encode() for name in names};contents['peer-sync.py']=b'def main(): pass\n';contents['network-start.sh']=b'#!/bin/sh\nset -eu\n'
  contents['peer-policy.json']=n['encoded']({'schemaVersion':1,'deploymentId':e['deploymentId'],'profileHash':e['profileHash'],'root':str(root),'interface':'qpl-'+e['suffix'][:8]+'-d','sshUser':e['sshUser'],'gateChain':'QPL'+e['suffix']+'DG','forwardChain':'QPL'+e['suffix']+'DFW','gateComment':'test-gate'})
  manifest={'schemaVersion':1,'deploymentId':e['deploymentId'],'interface':'qpl-'+e['suffix'][:8]+'-d','domesticAddress':e['domesticAddress'],'clientSubnet':e['clientSubnet'],'wireguardPort':e['wireguardPort'],'publicPort':e['publicPort'],'hostname':e['hostname'],'control':{'unit':'qpjoy-'+e['suffix']+'-peers.service','sshUser':e['sshUser']},'files':[{'name':name,'sha256':n['digest'](contents[name]),'mode':'0700' if name.endswith('.sh') else '0600'} for name in names]}
+ published=scenario.startswith('published')
+ if published:
+  manifest,contents,_,_=n['materials'](manifest,contents)
+  contents['services-sync.py']+=b'\n# prior controller release\n'
+  previous_policy=json.loads(contents['services-policy.json']);previous_policy.pop('publicCertificate');contents['services-policy.json']=n['encoded'](previous_policy)
+  for row in manifest['files']:row['sha256']=n['digest'](contents[row['name']])
  raw=n['encoded'](manifest);oldid=n['digest'](raw);old=root/'releases'/oldid;old.mkdir()
  for name,value in contents.items():(old/name).write_bytes(value)
  (old/'manifest.json').write_bytes(raw);(old/'SHA256SUMS').write_bytes((''.join(row['sha256']+'  '+row['name']+'\n' for row in manifest['files'])+oldid+'  manifest.json\n').encode())
  (root/'owner').write_bytes(('QPJOY_DEPLOYMENT_V1:'+e['deploymentId']+'\n').encode());(root/'deploy.lock').write_bytes(b'');links[str(root/'current')]=str(old)
  receipt={'schemaVersion':1,'deploymentId':e['deploymentId'],'releaseId':oldid,'stage':'network-installed','h2iVerified':False};receiptbytes=n['encoded'](receipt);(root/'receipt.json').write_bytes(receiptbytes)
+ def prepare_module(source,module):
+  __import__('builtins').exec(source,module)
+  if source!=e['executor']:return
+  module['directory']=lambda p:n['require'](pathlib.Path(p).is_dir())
+  def read(path,optional=False):
+   try:return pathlib.Path(path).read_bytes()
+   except FileNotFoundError:
+    if optional:return None
+    raise
+  module['read']=read;module['trusted_link']=lambda p,target:n['require'](links.get(str(p))==str(target))
+  module['switch']=lambda p,target:links.__setitem__(str(p),str(target))
+  module['peer_gate']=lambda p:None;module['check_hooks']=lambda config:None
+ n['exec']=prepare_module
+ if published:
+  state=root/'services';state.mkdir();(state/'tasks').mkdir();(state/'releases').mkdir();(state/'owner').write_bytes(('QPJOY_SERVICES_V1:'+e['deploymentId']+'\n').encode())
+  module={'__name__':'fixture','__file__':str(old/'services-sync.py')};prepare_module(e['executor'],module)
+  dto=r['request'];saved={'schemaVersion':1,'deploymentId':e['deploymentId'],'requestId':dto['requestId'],'revision':dto['revision'],'generation':dto['generation'],'services':dto['services']}
+  prior=module['render_state'](previous_policy,saved);previous_target=state/'releases'/saved['generation'];previous_target.mkdir()
+  (previous_target/'nginx.conf').write_bytes(prior['nginx'].encode());(previous_target/'firewall.json').write_bytes(module['compact'](prior['firewall']).encode());(previous_target/'spec.json').write_bytes(module['compact'](saved['services']).encode())
+  (state/'state.json').write_bytes(module['compact'](saved).encode());service_bytes=(state/'state.json').read_bytes()
+  links[str(state/'current')]=str(previous_target);links[str(module['vhost'](previous_policy))]=str(state/'current'/'nginx.conf')
  if scenario=='tampered':(old/'wireguard.conf').write_bytes(b'foreign')
  if scenario=='pending':(root/'services-controller-upgrade.json').write_text('{"status":"pending"}')
- initial={str(p):p.read_bytes() for p in root.rglob('*') if p.is_file()};commands=[];atomic=n['atomic_file'];receiptwrites=[]
+ initial={str(p):p.read_bytes() for p in root.rglob('*') if p.is_file()};commands=[];atomic=n['atomic_file'];receiptwrites=[];reloads=[]
  def write(path,value,mode=0o600):
   if pathlib.Path(path)==root/'receipt.json':
    receiptwrites.append(1)
-   if scenario=='commit-failure' and len(receiptwrites)==1:raise ValueError('simulated receipt failure')
+   if scenario in ['commit-failure','published-commit-failure'] and len(receiptwrites)==1:raise ValueError('simulated receipt failure')
   return atomic(path,value,mode)
  n['atomic_file']=write
  def command(args):
-  commands.append(args);assert args[:3]==['/usr/bin/python3','-I','-B'] and args[-1]=='--restore'
+  commands.append(args)
+  if args==['/usr/sbin/nginx','-t']:return ''
+  if args==['/usr/bin/systemctl','reload','nginx.service']:
+   reloads.append(1)
+   if scenario=='published-reload-failure' and len(reloads)==1:raise ValueError('reload failed')
+   return ''
+  assert args[:3]==['/usr/bin/python3','-I','-B'] and args[-1]=='--restore'
   if scenario=='initialize-failure':raise ValueError('initialize failed')
   if scenario=='interrupted':n['interrupted'](15,None)
   source=pathlib.Path(args[3]);module={'__name__':'fixture','__file__':str(source)};exec(source.read_text(encoding='utf8'),module)
@@ -223,6 +265,14 @@ for scenario in ['plan','apply','initialize-failure','commit-failure','interrupt
   module['read']=read;module['vhost']=lambda p:root/'nginx-services.conf';module['restore']();return ''
  n['command']=command;outcome,previous,new,stage=n['install']()
  if scenario=='plan':assert outcome=='planned',(outcome,stage);assert initial=={str(p):p.read_bytes() for p in root.rglob('*') if p.is_file()};assert not commands
+ elif scenario=='published':
+  assert outcome=='installed',(outcome,stage)
+  upgraded=json.loads((state/'state.json').read_bytes());assert upgraded=={**saved,'rendererVersion':2}
+  assert links[str(state/'current')]==str(state/'releases'/(saved['generation']+'-http-v2'))
+  assert 'error_page 497 = @plain_http;' in pathlib.Path(links[str(state/'current')],'nginx.conf').read_text()
+  assert (previous_target/'nginx.conf').read_text()==prior['nginx'];assert len(reloads)==1
+  assert all(cmd[0]!='/usr/bin/python3' for cmd in commands)
+  assert n['install']()[0]=='already-current';assert len(reloads)==1
  elif scenario=='apply':
   assert outcome=='installed',(outcome,stage);target=root/'releases'/new;assert links[str(root/'current')]==str(target);assert json.loads((root/'receipt.json').read_bytes())['releaseId']==new
   _,updated,data,_=n['validate_release'](root,new)
@@ -232,6 +282,8 @@ for scenario in ['plan','apply','initialize-failure','commit-failure','interrupt
   assert data['peer-sync-base.py']==contents['peer-sync.py'];assert len(commands)==1
   assert n['install']()[0]=='already-current';assert len(commands)==1
  elif scenario in ['tampered','pending']:assert outcome=='preflight-blocked';assert not commands;assert links[str(root/'current')]==str(old)
- else:assert outcome=='rolled-back',(outcome,stage);assert links[str(root/'current')]==str(old) and (root/'receipt.json').read_bytes()==receiptbytes
-print('upgrade scenarios: 7')
+ else:
+  assert outcome=='rolled-back',(outcome,stage);assert links[str(root/'current')]==str(old) and (root/'receipt.json').read_bytes()==receiptbytes
+  if published:assert links[str(state/'current')]==str(previous_target) and (state/'state.json').read_bytes()==service_bytes
+print('upgrade scenarios: 10')
 `;

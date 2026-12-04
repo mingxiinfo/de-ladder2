@@ -19,6 +19,18 @@ export async function createServiceManager(runtime, dependencies = {}) {
   let state = validateServicesState(runtime, await io.read(stateFile,{optional:true}) || emptyServicesState(runtime));
   state.domesticRevision ??= 0;
   let running, closed = false, serial = Promise.resolve(),writes=Promise.resolve();
+  let capabilityProbe, capabilityCheckedAt = 0, publicHttp = false, capabilityGeneration = null;
+  function refreshCapabilities() {
+    if (closed || running || capabilityProbe || Date.now() - capabilityCheckedAt < 15000) return;
+    publicHttp = false;
+    const request = buildDomesticServicesRequest(runtime.profile, { kind: 'services.status', requestId: randomUUID() });
+    capabilityProbe = Promise.resolve().then(() => io.remote(runtime, request, { signal: controller.signal })).then(snapshot => {
+      if (snapshot?.status === 'status' && snapshot.capability === 'services-v1' && snapshot.revision === state.domesticRevision
+          && (snapshot.revision === 0 || snapshot.generation === serviceGeneration(state.appliedServices)) && snapshot.publicHttp === true) {
+        publicHttp = true; capabilityGeneration = serviceGeneration(state.appliedServices);
+      }
+    }, () => {}).finally(() => { capabilityCheckedAt = Date.now(); capabilityProbe = null; });
+  }
   const locked = operation => { const result = serial.then(operation); serial = result.catch(()=>{}); return result; };
   const persist = () => { const snapshot=structuredClone(state),operation=writes.then(()=>io.write(stateFile,snapshot));writes=operation.catch(()=>{});return operation; };
   const event = async (task,stage,message,level='info') => { task.events.push({at:now(),stage,level,message}); task.events=task.events.slice(-100);task.updatedAt=now();await persist(); };
@@ -94,11 +106,12 @@ export async function createServiceManager(runtime, dependencies = {}) {
   }
   return {
     async get() {
+      refreshCapabilities();
       const status=await io.read(join(directory,'gateway-status.json'),{optional:true});
       const fresh=status?.deploymentId===runtime.profile.deploymentId&&Date.now()-Date.parse(status.checkedAt)<5000;
       return {revision:state.revision,appliedRevision:state.appliedRevision,services:structuredClone(state.services),appliedServices:structuredClone(state.appliedServices),
         task:structuredClone(state.tasks.at(-1)||null),gateway:fresh?status:{phase:'unavailable',listeners:[]},
-        capabilities:{protocols:['http','tcp','udp'],websocket:true,autoInternalPort:true,limit:32},
+        capabilities:{protocols:['http','tcp','udp'],websocket:true,autoInternalPort:true,publicHttp:publicHttp && capabilityGeneration === serviceGeneration(state.appliedServices) && Date.now() - capabilityCheckedAt < 15000,publicHttpStatus:capabilityProbe?'checking':publicHttp?'confirmed':'unavailable',limit:32},
         ports:{internalAddress:runtime.profile.network.internalAddress,internalHost:`launcher.${runtime.profile.access.dns.zone}`,publicHost:new URL(runtime.profile.access.publicBaseUrl).hostname,reserved:serviceReservedPorts(runtime.profile)}};
     },
     task(id) { const task=state.tasks.find(item=>item.id===id);if(!task)throw serviceError('SERVICE_TASK_NOT_FOUND','任务不存在。',404);return structuredClone(task); },
@@ -130,6 +143,6 @@ export async function createServiceManager(runtime, dependencies = {}) {
       const task={id:input.requestId,requestHash,revision:state.revision+1,domesticRevision:state.domesticRevision+1,services,status:'queued',createdAt:now(),updatedAt:now(),events:[]};
       state={...state,revision:task.revision,services,tasks:[...state.tasks.slice(-19),task]};await persist();launch(task);return {taskId:task.id,revision:task.revision};
     }); },
-    async close() { closed=true;controller.abort();await serial;await running;await writes; }
+    async close() { closed=true;controller.abort();await serial;await running;await capabilityProbe;await writes; }
   };
 }

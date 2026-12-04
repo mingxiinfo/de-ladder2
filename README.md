@@ -8,6 +8,10 @@ de-llaaddddeerr 的第二层：**Launcher v2、可选部署形态与多机运行
 
 ## 从哪看起
 
+- [QP Tunnel v1.0 Release Notes](docs/57.qp-tunnel-v1.0-release-notes.md)：主要功能与开始使用的方法，当前仍为候选验收阶段。[统一设备与插件路线](docs/58.device-directory-and-plugin-roadmap.md) 说明数字码目录、订阅、未来集群/SaaS 和远程桌面的设计边界。
+- Connect 连接恢复与分层诊断：[docs/56](docs/56.connect-history-and-diagnostics.md)。重启记住公开连接资料和最近设备，密码与登录状态不保存；故障按入口、授权、组件、租约、隧道、路由、DNS 和应用逐层说明，过期证据不冒充在线。
+- QP Tunnel 1.0 目标用户与发布质量：[docs/55](docs/55.qp-tunnel-1.0-users-and-release-quality.md)。主力用户、发布与访问流程、P0–P2 优先级及本轮缺陷修复；自建技术用户先行，托管普及版与企业能力另行规划。
+- QP Tunnel 1.0 候选范围：[docs/54](docs/54.qp-tunnel-1.0.md)。同包发布/连接入口、业务 HTTP/HTTPS、首次域名 Certbot、数字设备配对、内置连通性 Demo 与可选 npm 扩展契约。仍为开发版，新增能力没有自动部署到现役服务；已安装部署的域名/issuer 迁移、全球设备码发现和插件执行器尚未实现。
 - 克隆与归档：[docs/48](docs/48.prod-archive-and-clone-size.md)。远端已统一为 main，prod 完整历史离线归档；普通 clone 的 Git 包实测约 2.35 MiB。直接 `git clone https://github.com/mingxiinfo/de-ladder2.git`；已有仓库可 `git fetch --prune origin` 清除旧跟踪引用。
 - 本轮集成：[docs/47](docs/47.main-prod-integration.md)。唯一 Core 来源、统一构建命令、平台引擎摘要与许可证；[docs/46](docs/46.main-prod-unification-review.md) 保留分支审计历史。
 - 向导恢复与配置：[docs/39](docs/39.setup-resume-and-installation-idempotency.md)。同一状态目录恢复非密码草稿与安装进度，重新设置保留高级参数；配置、任务和向导分别保存。
@@ -38,7 +42,7 @@ npm run check:source          # 禁止生成物/引擎二进制混入源码树
 npm test
 ```
 
-`engines:prepare` 支持显式平台、架构、`--engines wireguard,mihomo` 和 `--offline`；默认只准备 WireGuard。Internal Windows 打包已接统一准备器；Connect 仍要求 Windows 官方系统 WireGuard 或 macOS 受信 Homebrew 工具，资源准备不代替驱动安装。Mihomo 仅为可选资源，不启用新代理功能。API 地址回退不等于 VPN 容灾。完整快照沿用 `desktop:bundle` / `dev:bundle`，新构建不会替换现场受保护 runtime。详细命令与验收边界见 47。
+`engines:prepare` 支持显式平台、架构、`--engines wireguard,mihomo` 和 `--offline`；默认只准备 WireGuard。Internal Windows 打包已接统一准备器；Windows Connect 仍要求官方系统 WireGuard。Mac Connect 开发与打包自动准备当前架构的固定网络组件，默认不需要 Homebrew；当前要求 macOS 14+ 和系统授权，Sonoma 锁工具兼容性修正见 [docs/60](docs/60.macos-sonoma-lock-and-windows-authorization.md)，真实跨机验收见 [docs/59](docs/59.real-network-acceptance-and-mac-tools.md)。Mihomo 仅为可选资源，不启用新代理功能。API 地址回退不等于 VPN 容灾。完整快照沿用 `desktop:bundle` / `dev:bundle`，新构建不会替换现场受保护 runtime。
 
 Mac 开发不需要 v1 目录。旧截图的 `--source-root` 只作显式兼容入口；默认 `connect:dev` 会自动编译本仓公共模块，成品只加载包内依赖。开发、可运行应用与分发包的切换见 [docs/49](docs/49.connect-development-and-packaging.md)。打包应在目标系统、对应 Node/Electron 架构上执行；默认 Mac 产物是本机 ad-hoc 签名测试包，尚非 Developer ID 签名、公证的正式发布。
 

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { once, EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { consoleOrigin, consoleLink, isConsoleUrl, isConsoleRequest, parseDesktopArguments, quitDecision } from '../src/policy.mjs';
+import { consoleOrigin, consoleLink, isConsoleUrl, isConsoleRequest, parseDesktopArguments, quitDecision, approvedExternalUrl, resolveDesktopExternalUrl } from '../src/policy.mjs';
 import { launchBackend } from '../src/backend-client.mjs';
 import { runBackend } from '../src/backend.mjs';
 import { parseDevArguments } from '../scripts/dev.mjs';
@@ -26,6 +26,41 @@ test('the desktop accepts only its precise loopback origin and blocks external n
 test('browser handoff carries only this instance token; invalid tokens are rejected', () => {
   assert.equal(consoleLink(origin, 'a'.repeat(64)), origin + '/#token=' + 'a'.repeat(64));
   assert.throws(() => consoleLink(origin, 'x&url=https://outside.test'));
+});
+
+test('desktop opens only saved management paths and enabled applied public HTTP services', () => {
+  const publicBaseUrl = 'https://gateway.example:8443/';
+  const service = (domesticPort, changes = {}) => ({ protocol: 'http', access: 'public', enabled: true, domesticPort, ...changes });
+  const services = { gateway: { phase: 'ready' }, ports: { publicHost: 'gateway.example' }, capabilities: { publicHttp: true },
+    services: [service(9999)], appliedServices: [service(3001), service(3002, { enabled: false }), service(3003, { access: 'h2i' }), service(3004, { protocol: 'tcp' }), service(80), service(443)] };
+  const context = { publicBaseUrl, services };
+  for (const url of ['https://gateway.example:8443/', 'https://gateway.example:8443/admin/', 'https://gateway.example:3001/', 'http://gateway.example:3001/',
+    'http://gateway.example/', 'https://gateway.example:80/', 'http://gateway.example:443/', 'https://gateway.example/']) assert.equal(approvedExternalUrl(url, context), url);
+  for (const url of ['https://gateway.example:8443/admin/other', 'https://gateway.example:8443/admin', 'https://gateway.example:3001/private', 'https://gateway.example:3001/?token=x',
+    'https://gateway.example:3001/#secret', 'https://user@gateway.example:3001/', 'https://gateway.example:3002/', 'https://gateway.example:3003/', 'https://gateway.example:3004/',
+    'https://gateway.example:9999/', 'https://gateway.example.evil:3001/', 'http://gateway.example:8443/', 'file:///secret', 'javascript:alert(1)']) assert.equal(approvedExternalUrl(url, context), null, url);
+  assert.equal(approvedExternalUrl('https://gateway.example:3001/', { publicBaseUrl, services: { ...services, gateway: { phase: 'unavailable' } } }), null);
+  assert.equal(approvedExternalUrl('https://gateway.example:3001/', { publicBaseUrl, services: { ...services, ports: { publicHost: 'other.example' } } }), null);
+  assert.equal(approvedExternalUrl('http://gateway.example:3001/', { publicBaseUrl, services: { ...services, capabilities: {} } }), null);
+  assert.equal(approvedExternalUrl('https://gateway.example:3001/', { publicBaseUrl, services: { ...services, capabilities: {} } }), 'https://gateway.example:3001/');
+});
+
+test('external link resolution reads current authenticated state and surfaces unavailable or disallowed targets', async () => {
+  const paths = [], publicBaseUrl = 'https://gateway.example/';
+  let serviceReadsFail = false;
+  const read = async path => {
+    paths.push(path);
+    if (path === '/api/state') return { profile: { access: { publicBaseUrl } } };
+    if (serviceReadsFail) throw new Error('服务状态无法读取');
+    return { gateway: { phase: 'ready' }, ports: { publicHost: 'gateway.example' }, appliedServices: [{ protocol: 'http', access: 'public', enabled: true, domesticPort: 3001 }] };
+  };
+  assert.equal(await resolveDesktopExternalUrl('https://gateway.example/admin/', { read }), 'https://gateway.example/admin/');
+  assert.deepEqual(paths, ['/api/state'], 'management links need no runtime read or installed gateway'); paths.length = 0;
+  assert.equal(await resolveDesktopExternalUrl('https://gateway.example:3001/', { read }), 'https://gateway.example:3001/');
+  assert.deepEqual(paths, ['/api/state', '/api/runtime/services']);
+  await assert.rejects(resolveDesktopExternalUrl('https://gateway.example:9999/', { read }), /当前已应用.*公网网页服务/);
+  serviceReadsFail = true; await assert.rejects(resolveDesktopExternalUrl('https://gateway.example:3001/', { read }), /服务状态无法读取/);
+  await assert.rejects(resolveDesktopExternalUrl('https://gateway.example/admin/', { read: async () => ({ profile: null }) }), /尚未保存公网入口/);
 });
 test('quit policy blocks busy or unknown state and distinguishes temporary from SCM services', () => {
   assert.equal(quitDecision(null), 'busy');

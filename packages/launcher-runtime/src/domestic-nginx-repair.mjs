@@ -3,6 +3,7 @@ import { validateProfile } from '../../launcher-bootstrap/src/profile.mjs';
 import { renderDomesticNginxConfig } from '../../launcher-bootstrap/src/network-config.mjs';
 import { buildSshInvocation, findTool } from '../../launcher-bootstrap/src/preflight.mjs';
 import { runDomesticSsh } from './domestic-install.mjs';
+import { domesticCertificatePlan, publicCertificatePaths } from './domestic-certificate.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const fail = message => Object.assign(new Error(message), { code: 'NGINX_REPAIR_INVALID' });
@@ -15,14 +16,18 @@ export function buildDomesticNginxRepairInvocation(input, { apply = false, sshPa
   const profile = checked.profile, origin = new URL(profile.access.publicBaseUrl);
   if (profile.domestic.runtime !== 'native' || profile.internal.runtime !== 'native' || origin.hostname.startsWith('[')) throw fail('仅支持已有原生 IPv4/域名部署。');
   const suffix = hash(profile.deploymentId).slice(0, 10), root = `/opt/qpjoy-launcher/${suffix}`, current = `${root}/current`;
-  const desired = renderDomesticNginxConfig(profile, { certificateFile: `${current}/server.crt`, privateKeyFile: `${current}/server.key`, trustedCertificateFile: `${current}/ca.crt` });
-  const previous = desired.replaceAll(`proxy_ssl_name "launcher.${profile.access.dns.zone}";`, `proxy_ssl_name "${origin.hostname}";`)
+  const certificate = domesticCertificatePlan(profile);
+  const desired = renderDomesticNginxConfig(profile, { ...publicCertificatePaths(profile, root), trustedCertificateFile: `${current}/ca.crt` }) + (certificate?.nginx ?? '');
+  const beforeHttp = desired.replace(/^    error_page 497 =308 .*;\n/m, '')
+    .replace(/    location = \/native-pairing\/exchange \{[\s\S]*?\n    \}\n/, '');
+  const previous = beforeHttp.replaceAll(`proxy_ssl_name "launcher.${profile.access.dns.zone}";`, `proxy_ssl_name "${origin.hostname}";`)
     .replace('    location = / { return 302 /admin/; }\n', '');
   const settings = { schemaVersion: 1, apply, deploymentId: profile.deploymentId, root, suffix,
     hostname: origin.hostname, publicOrigin: origin.origin, publicHost: origin.host, publicPort: Number(origin.port || 443),
     upstreamName: `launcher.${profile.access.dns.zone}`, internalAddress: profile.network.internalAddress,
     domesticAddress: profile.network.domesticAddress, clientSubnet: profile.network.clientSubnet, wireguardPort: profile.network.endpoint.port,
-    profileHash: hash(JSON.stringify(profile)), sshUser: profile.domestic.ssh.user, site: profile.network.site ?? null, desired, previous };
+    profileHash: hash(JSON.stringify(profile)), sshUser: profile.domestic.ssh.user, site: profile.network.site ?? null, desired, previous,
+    beforeHttp, publicCertificate: certificate ? publicCertificatePaths(profile, root) : null };
   const program = `EXPECTED = __import__('json').loads(__import__('base64').b64decode('${Buffer.from(JSON.stringify(settings)).toString('base64')}'))\n${NGINX_REPAIR_PROGRAM}`;
   const script = `set -eu\numask 077\nif [ "$(id -u)" = 0 ]; then exec /usr/bin/python3 -I -B -; fi\nexec sudo -n /usr/bin/python3 -I -B -\n`;
   // A fixed heredoc supplies Python to the selected root/sudo path; secrets never enter arguments.
@@ -161,12 +166,14 @@ def unchanged_services(before):
         require(command(['/usr/bin/systemctl','is-active',unit])=='active')
         require(command(['/usr/bin/systemctl','show','-p','MainPID','--value',unit])==pid)
 def request(root,route):
-    e=EXPECTED;current=(root/'current').resolve();context=ssl.create_default_context(cadata=read_owned(current/'ca.crt').decode())
+    e=EXPECTED;current=(root/'current').resolve();context=ssl.create_default_context() if e.get('publicCertificate') else ssl.create_default_context(cadata=read_owned(current/'ca.crt').decode())
     # Resolve current explicitly after checking its exact owned target in the caller.
     sock=socket.create_connection(('127.0.0.1',e['publicPort']),timeout=8)
     try:
         tls=context.wrap_socket(sock,server_hostname=e['hostname'])
-        require(tls.getpeercert(binary_form=True)==ssl.PEM_cert_to_DER_cert(read_owned(current/'server.crt').decode()))
+        certificate=pathlib.Path(e['publicCertificate']['certificateFile']).resolve() if e.get('publicCertificate') else current/'server.crt'
+        leaf=read_owned(certificate).decode().split('-----END CERTIFICATE-----')[0]+'-----END CERTIFICATE-----'
+        require(tls.getpeercert(binary_form=True)==ssl.PEM_cert_to_DER_cert(leaf))
         connection=http.client.HTTPConnection('127.0.0.1',e['publicPort'],timeout=8);connection.sock=tls
         connection.request('GET',route,headers={'Host':e['publicHost'],'Connection':'close'})
         response=connection.getresponse();body=response.read(65537);require(len(body)<=65536);result=(response.status,response.getheader('Location'),body);connection.close();return result
@@ -209,7 +216,7 @@ def repair():
         journal=root/'nginx-repair.json'
         if journal.exists() or journal.is_symlink(): require(decoded(read_owned(journal,0o600)).get('status') in ['repaired','already-current','rolled-back','preflight-blocked'])
         stage='service-links';before=verify_links(root,manifest,contents)
-        old_nginx=contents['nginx.conf'].decode();require(old_nginx in [e['previous'],e['desired']])
+        old_nginx=contents['nginx.conf'].decode();require(old_nginx in [e['previous'],e['desired'],e.get('beforeHttp')])
         stage='tls-identity';command(['/usr/bin/openssl','verify','-CAfile',str(old/'ca.crt'),'-purpose','sslserver','-verify_hostname',e['upstreamName'],str(old/'server.crt')])
         stage='nginx-configuration';command(['/usr/sbin/nginx','-t'])
         if not e['apply']:

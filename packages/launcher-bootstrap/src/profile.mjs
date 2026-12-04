@@ -196,8 +196,20 @@ export function validateProfile(input) {
   const issuer = httpsUrl(access.issuer, 'access.issuer', false);
   if (publicBaseUrl && sshPort === Number(new URL(publicBaseUrl).port || 443)) add('access.publicBaseUrl', 'Domestic HTTPS TCP 监听端口不能与 SSH TCP 端口重复。');
   if (publicBaseUrl && issuer && issuer !== `${publicBaseUrl}/identity`) add('access.issuer', 'issuer 必须为当前公网入口的 /identity，不能属于另一个 origin。');
-  const tls = object(access.tls, 'access.tls', ['mode']);
-  const tlsMode = choice(tls.mode, 'access.tls.mode', ['private-ca', 'provided']);
+  const tls = object(access.tls, 'access.tls', ['mode'], ['email', 'agreeToTerms']);
+  const tlsMode = choice(tls.mode, 'access.tls.mode', ['private-ca', 'provided', 'letsencrypt']);
+  let certificateEmail;
+  if (tlsMode === 'letsencrypt') {
+    certificateEmail = text(tls.email, 'access.tls.email');
+    if (certificateEmail !== null && (!/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?\.[a-zA-Z]{2,}$/.test(certificateEmail) || certificateEmail.length > 254)) add('access.tls.email', '请填写接收证书通知的有效邮箱。');
+    if (tls.agreeToTerms !== true) add('access.tls.agreeToTerms', '自动申请证书需要同意 Let’s Encrypt 服务条款。');
+    if (publicBaseUrl) {
+      const name = new URL(publicBaseUrl).hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '');
+      if (isIP(name) || !name.includes('.') || name.endsWith('.internal') || name.endsWith('.local') || name.endsWith('.test') || name === 'localhost') add('access.publicBaseUrl', '自动证书请使用可公开解析的域名。');
+      if (Number(new URL(publicBaseUrl).port || 443) === 80) add('access.publicBaseUrl', 'TCP 80 用于证书验证与 HTTP 跳转，不能同时作为 HTTPS 入口。');
+    }
+    if (sshPort === 80 || site?.transport === 'tcp' && site.port === 80) add('access.tls.mode', '自动证书需要 Domestic TCP 80，请调整冲突的 SSH 或 OpenVPN 端口。');
+  } else if (tls.email !== undefined || tls.agreeToTerms !== undefined) add('access.tls', '证书邮箱和条款仅适用于自动证书模式。');
   const dns = object(access.dns, 'access.dns', ['zone', 'server']);
   const zone = host(dns.zone, 'access.dns.zone', false);
   if (zone && !zone.includes('.')) add('access.dns.zone', '内网 zone 必须至少包含两个 DNS 标签。');
@@ -213,7 +225,7 @@ export function validateProfile(input) {
       internal: { id: internalId, os, runtime, dataDir, ports: { api: apiPort, identity: identityPort, dns: dnsPort }, database: { mode: 'managed', port: databasePort } },
       domestic: { id: domesticId, os: 'linux', runtime: domesticRuntime, ssh: { host: sshHost, port: sshPort, user, identityFile, knownHostsFile } },
       network: { driver: 'wireguard', endpoint: { host: endpointHost, port: endpointPort }, subnet: subnet.text, domesticAddress, internalAddress, clientSubnet: clientSubnet.text, lanCidrs: lanCidrs.map(range => range.text).sort(), ...(site ? { site } : {}) },
-      access: { publicBaseUrl, issuer, tls: { mode: tlsMode }, dns: { zone, server: dnsServer } }
+      access: { publicBaseUrl, issuer, tls: { mode: tlsMode, ...(tlsMode === 'letsencrypt' ? { email: certificateEmail, agreeToTerms: true } : {}) }, dns: { zone, server: dnsServer } }
     }
   };
 }

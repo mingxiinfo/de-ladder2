@@ -1,10 +1,16 @@
 # QP Tunnel Connect · Native H2I 客户端
 
-状态：2026-12-03，已有独立客户端界面、导入、本地账号 SDK 登录、MinCave 应用/设备访问、Windows 管理员 GUI 的独立 WG/NRPT 执行器，以及 macOS 执行器。本轮统一开发、应用打包和分发打包入口；Windows 应用目录、ZIP 和独立 UI/IPC 启动实测通过。macOS 目前通过 Windows 上的命令、归属边界与状态 fixture 检查，真实 Mac 的应用包、签名和跨机联网尚待验收；没有安装常驻客户端 helper。当前说明见 [docs/49](../../docs/49.connect-development-and-packaging.md)。
+状态：2026-12-03，已有独立客户端界面、导入、本地账号 SDK 登录、MinCave 应用/设备访问、Windows 管理员 GUI 的独立 WG/NRPT 执行器，以及 macOS 执行器。本轮 Mac 开发和打包接入固定平台网络组件，默认不依赖 Homebrew；真实 Mac 的应用包、签名和跨机联网尚待验收，没有安装常驻客户端 helper。当前验收与限制见 [docs/59](../../docs/59.real-network-acceptance-and-mac-tools.md)，开发/打包基础见 [docs/49](../../docs/49.connect-development-and-packaging.md)。
 
 本包默认从本仓 `architecture/mx-launcher/` 编译 `launcher-core`、`electron-core-wireguard` 和最小 `electron-launcher/wireguard` 公开模块，复用 enrollment、snapshot 与 WireGuard 契约；不启动旧版 `main-runtime.cjs`。Windows/macOS 网络操作继续由本包独立执行器控制。界面与品牌保持 QP Tunnel Connect。源码来自固定 prod 提交，各最小包的 `SOURCE.md` 记录来源和收窄范围；没有引入旧客户端主进程或多平台引擎二进制。
 
+连接码入口支持填写部署的 HTTPS 地址、9 位设备码和 8 位一次性数字密码，免传 `.h2i.json` 文件。目标电脑生成的密码 10 分钟有效、成功兑换一次即失效，连续 5 次错误会锁住这次密码；重启服务不重置次数。设备码只在当前部署内使用，尚无全局数字码发现中心，因此仍需填写公网入口。配对只获取连接配置，之后继续使用已有 H2I 账号登录及原授权。此入口必须通过系统受信 HTTPS 校验；IP / 自签名部署仍使用连接资料导入。使用自动证书的导出资料会声明公网使用系统证书信任，内网应用继续校验部署专属 CA。以上为源码与隔离自动化验证，尚未进行真实公网配对验收。
+
 ## 运行
+
+连接资料恢复与分层诊断见 [docs/56](../../docs/56.connect-history-and-diagnostics.md)。配对/导入后自动保存公开资料及公共证书，最近设备最多 10 个，重启恢复上次入口但不恢复登录或在线状态。选择另一入口需先断开并完成资源清理，旧应用窗口和内存会话会结束；“忘记”只移除本机记录。损坏资料和保存失败会持续提示恢复办法，不静默覆盖原文件。
+
+诊断区显示公网入口、账号授权、本机组件、租约、Domestic 同步、隧道、握手、路由、分域 DNS、实际解析与应用访问等步骤，失败处给出下一步。未登录可检查本机组件；已有连接沿用每 10 秒核验，超过 30 秒未更新或状态读取失败时显示待确认。最近设备及账号登记设备列表均不代表设备在线，应用打开后仍需自行核对业务功能。
 
 clone 本仓即可开发和打包，不需要旧 v1 目录。使用 Node.js `22.12+`，从仓库根目录先安装当前平台依赖：
 
@@ -33,29 +39,24 @@ npm run connect:dist   # 当前平台/架构分发：Mac DMG+zip / Windows zip
 
 开发和成品共用 `QPJoy Connect` userData、单实例锁与部署级网络归属；切换前正常退出当前进程，不复制安装身份来并行接管同一隧道。首次启动会先创建并校验目录，再设置 Electron userData，不改系统 appData 权限。
 
-Mac 的联网依赖：
+Mac 默认使用随包提供的 `wg`、`wireguard-go` 与本仓固定网络 helper，不需要安装 Homebrew、`wg-quick` 或额外 Bash。当前固定二进制要求 **macOS 14 或更新**、arm64 或 x64；缺少系统能力会在本机组件检查中说明。开发启动会准备固定版本的当前架构资源，已校验缓存可离线复用；成品仅从自己的 `Contents/Resources/wireguard/darwin-<arch>` 加载，运行时不下载工具。
 
-```sh
-brew install wireguard-tools wireguard-go bash
-npm run connect:dev
-```
+macOS 14.4.1 不依赖 `/usr/bin/lockf`。并发操作通过系统 `/usr/bin/perl` 的内置 `flock` 获取非阻塞内核锁，不加载 Homebrew、CPAN 或用户指定工具。父 shell 保持文件描述符，子进程退出不会提前解锁；父进程关闭描述符或退出时由内核释放。锁文件始终保留，隧道进程和状态 observer 不继承锁。系统 Perl 的官方硬链接安装布局可以使用，私钥、锁文件及随包资源仍保持单链接检查。本机组件检查会用自有临时文件验证持锁、竞争与释放能力；失败时阻止联网并给出原因，不能仅凭系统版本推断锁已可用。兼容性修正见 [docs/60](../../docs/60.macos-sonoma-lock-and-windows-authorization.md)。
 
-首期还要求 macOS 自带可验证的 `/usr/bin/lockf`；启动时会检测，没有该系统工具则明确禁用联网，不回退为自制锁。不能假设所有旧版 macOS 都提供它。并发操作使用 [Apple lockf 的文件描述符模式](https://github.com/apple-oss-distributions/shell_cmds/blob/main/lockf/lockf.1)，锁文件始终保留，进程退出或崩溃由内核释放；隧道进程和状态 observer 不继承锁，因此不受 PID 复用或遗留锁目录影响。
+工具从本仓固定平台清单核对普通文件、大小与 SHA-256；不从任意 PATH 或环境变量指定的位置执行。在用户明确连接并完成系统授权后，程序复制到该部署的 root 目录，再次检查摘要与权限。旧版使用 Homebrew 创建的现有连接保留原工具的清理路径，不原地覆盖旧工具或接管其他 VPN；清理完成后新连接使用内置组件。新 helper 只处理当前授权的 IPv4 单对端、非默认路由，不接受任意启动脚本或全局 DNS 设置。
 
-工具只从 `/opt/homebrew/bin` 或 `/usr/local/bin` 对应的真实 Cellar 文件发现，并校验普通文件、执行位和非组/全局可写；不会从任意 PATH 执行。工具在用户明确连接授权后复制到本部署 root 目录并核对 SHA-256，后续变更拒绝静默覆盖。安装来源是本机受信任的 Homebrew 安装，不宣称执行了 Apple 官方签名认证；Homebrew Bash 的系统/已安装动态库仍需可信。官方资料：[Homebrew wireguard-tools](https://formulae.brew.sh/formula/wireguard-tools)、[wireguard-go](https://formulae.brew.sh/formula/wireguard-go)、[WireGuard Darwin wg-quick](https://git.zx2c4.com/wireguard-tools/tree/src/wg-quick/darwin.bash)。
-
-导入 Internal 导出的公共连接资料、登录后点击“连接内网”。macOS 通过系统授权提示执行固定网络操作，密码不经过应用；私钥配置通过 stdin 传递，不放进进程参数或日志。连接建立后，root observer 每 2 秒只发布接口、公开 peer key 和握手时间；界面普通轮询不重复要求授权。断开和“清理上次连接”需要再次授权，取消授权会保留待清理状态。
+导入 Internal 导出的公共连接资料、登录后点击“连接内网”。macOS 通过系统授权提示执行固定网络操作，系统授权密码不经过应用；私钥配置经本机私有临时文件传入，特权端核对归属、权限和摘要后复制，授权命令只包含路径、摘要与公开密钥。连接建立后，root observer 每 2 秒只发布接口、公开 peer key 和握手时间；界面普通轮询不重复要求授权。断开和“清理上次连接”需要再次授权，取消授权会保留待清理状态。
 
 Mac 的安装身份和 WG 密钥保存在 Electron 用户目录 `native-network/qph-<hash>/installation.json`，目录 0700、文件 0600；不保存账号密码、SDK token 或租约 capability。特权文件在 `/Library/Application Support/QPTunnelConnect/qph-<hash>`，隧道独立命名，DNS 只写 `/etc/resolver/<导入域名>`（实际路径 `/private/etc/resolver`）。已有同域/上下级 resolver 或重叠路由会阻止连接，不替换全局 DNS、默认路由或其他 VPN。恢复检查配置摘要、root 归属、真实接口公钥和 resolver 全文，拒绝删除被其他程序改过的资源。旧客户端进程还活着时不接管其锁。
 
-Mac 验收需在独立机器实际完成：开发启动→`.app`/DMG/zip 构建与无源码环境运行→连接授权→握手/目标路由/系统 split DNS→访问授权应用→断开授权→resolver 与隧道消失；还需验证取消授权、异常退出后的显式清理，以及与现有 VPN 的冲突提示。新增打包入口不等于已有 Mac 制品、签名或联网验收。`engines:prepare` 的资源缓存不代替受信系统工具；Mihomo 仍为可选资源，不启用新代理功能。
+Mac 验收需在独立机器实际完成：开发启动→`.app`/DMG/zip 构建与无源码环境运行→连接授权→握手/目标路由/系统 split DNS→访问授权应用→断开授权→resolver 与隧道消失；还需验证取消授权、异常退出后的显式清理，以及与现有 VPN 的冲突提示。内置资源和打包检查不等于 Mac 原生执行、签名或联网验收。Mihomo 仍为可选资源，不启用新代理功能。
 
 ```powershell
 node --test packages/h2i-client-adapter/test/*.test.mjs
 npm run connect:pack
 ```
 
-运行结果中的 `QP Tunnel Connect.exe`。在 QP Tunnel Internal 导出 JSON 连接资料，通过客户端“导入连接资料”选择；核对入口和 CA 指纹后使用本地账号登录。初期管理操作不开放，管理员账号仍可正常读取授权应用。当前导入资料只保存在进程内存，重启需重新导入；密码、SDK token、lease capability 不向渲染进程返回或写盘。
+运行结果中的 `QP Tunnel Connect.exe`。在 QP Tunnel Internal 导出 JSON 连接资料，通过客户端“导入连接资料”选择；核对入口和 CA 指纹后使用本地账号登录。初期管理操作不开放，管理员账号仍可正常读取授权应用。公开资料在既有用户目录 `connections.json` 持久保存，读取/选择时重新验证证书；密码、SDK token、lease capability 不向渲染进程返回或写盘。旧版本仅保存在内存的资料需在新版本重新添加一次。
 
 Windows 首期联网需要管理员启动 GUI，并已将官方 WireGuard 安装到 `C:\Program Files\WireGuard`。客户端核对二进制 Authenticode 签名和目录权限；非管理员给出重启说明，不自动提权。点击“连接内网”后核对该部署与 DNS 范围，只有 SDK 授权、snapshot 校验和 Domestic peer 实际应用通过后才执行本机网络变更。
 
@@ -88,6 +89,9 @@ Windows 首期联网需要管理员启动 GUI，并已将官方 WireGuard 安装
 - `src/engine.mjs`: `checkedSnapshot`, `applyWithLauncherEngine`
 - `src/transport.mjs`: `createPinnedFetch`, `installElectronProfileTrust`
 - `src/electron.mjs`: `registerNativeH2iBridge`
+- `src/connection-store.mjs`: 公开连接资料存储、选择和明确移除
+- `src/diagnostics.mjs`: 分层状态、错误分类与证据有效期
+- `src/application-sessions.mjs`: 清理 Connect 自有应用窗口和内存会话
 - `src/windows-host.mjs`: `createWindowsNetworkHost`
 - `src/macos-host.mjs`: `createMacNetworkHost`
 

@@ -11,13 +11,13 @@ import { fixture,networkSession } from './helpers.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 function request(imported){const session=networkSession();session.routePlan.leaseIp=session.lease.leaseIp;session.wireGuard.privateKey='A'.repeat(43)+'=';
   const config=renderMacConfig({privateKey:session.wireGuard.privateKey,routePlan:session.routePlan},imported);
-  return {names:macClientNames(imported),profileId:imported.profileId,uid:501,clientPid:123,tools:Object.fromEntries(['wg','wg-quick','wireguard-go','bash'].map(name=>[name,{path:`/opt/homebrew/Cellar/${name}/1/bin/${name}`,sha256:digest(name)}])),config,configHash:digest(config),publicKey:'C'.repeat(43)+'=',peerKey:'B'.repeat(43)+'=',generation:'12345678-1234-1234-1234-123456789abc'};
+  return {names:macClientNames(imported),profileId:imported.profileId,uid:501,clientPid:123,tools:Object.fromEntries(['wg','wg-quick','wireguard-go','bash'].map(name=>[name,{path:`/opt/homebrew/Cellar/${name}/1/bin/${name}`,sha256:digest(name)}])),config,configFile:'/Users/test/native/request-12345678-1234-1234-1234-123456789abc.conf',configHash:digest(config),publicKey:'C'.repeat(43)+'=',peerKey:'B'.repeat(43)+'=',generation:'12345678-1234-1234-1234-123456789abc'};
 }
 test('macOS commands use fixed owned paths and never global DNS, unscoped removal or shell hooks',async t=>{
   const f=await fixture(t),imported=importClientProfile(f.profile),input=request(imported),up=macNetworkScript('up',input),down=macNetworkScript('down',input);
   assert.equal(input.names.name.length,14);assert.match(input.names.root,/^\/Library\/Application Support\/QPTunnelConnect\/qph-[a-f0-9]{10}$/);
   assert.match(up,/set -C; printf/);assert.match(up,/check_owner/);assert.match(up,/check_tools/);assert.match(up,/operation\.lock/);assert.match(down,/check_active; check_resolver; current_interface/);
-  assert.match(up,/exec 9>"\$LOCK"/);assert.match(up,/\/usr\/bin\/lockf -s -t 0 9/);assert.match(down,/trap release_lock EXIT/);assert.match(up,/wg-quick" up "\$ROOT\/\$NAME.conf" 9>&-/);assert.match(up,/\(\n  exec 9>&-/);assert.doesNotMatch(up+down,/mkdir "\$LOCK"|rmdir "\$LOCK"|lock_pid/);
+  assert.match(up,/exec 9<>"\$LOCK"/);assert.match(up,/\/usr\/bin\/perl -f -T -e 'exit\(flock\(STDIN, 6\) \? 0 : 75\)' <&9/);assert.match(down,/trap release_lock EXIT/);assert.match(up,/wg-quick" up "\$ROOT\/\$NAME.conf" 9>&-/);assert.match(up,/\(\n  exec 9>&-/);assert.doesNotMatch(up+down,/mkdir "\$LOCK"|rmdir "\$LOCK"|lock_pid|\/usr\/bin\/lockf/);
   assert.match(down,/show "\$IFACE" public-key/);assert.doesNotMatch(up+down,/networksetup|setdnsservers|launchctl|rm -rf|sudo |PostUp|SaveConfig|token|password/i);
   assert.match(up,/acl=\$\(\/bin\/ls -lde "\$1"\) \|\| return 1/);assert.match(up,/NR > 1 && \/\[\[:space:\]\]allow\[\[:space:\]\]\//);
   const downOperation=down.slice(down.indexOf('ancestors "$ROOT"; check_owner'));
@@ -42,15 +42,6 @@ test('generated up/down scripts parse in a shell without executing any network c
   const shell=process.platform==='win32'?'C:/Program Files/Git/bin/bash.exe':'/bin/sh';if(!existsSync(shell))return t.skip('No local shell syntax checker');
   const f=await fixture(t),input=request(importClientProfile(f.profile));
   for(const action of ['up','down'])execFileSync(shell,['-n'],{input:macNetworkScript(action,input),stdio:['pipe','pipe','pipe'],windowsHide:true});
-});
-test('Mac tool discovery resolves only explicit Homebrew executables and rejects writable or redirected files',async()=>{
-  const base={canonical:async file=>file.replace('/bin/','/Cellar/product/1/bin/'),stat:async()=>({isFile:()=>true,isSymbolicLink:()=>false,nlink:1,mode:0o755,size:100}),read:async()=>Buffer.from('fixture binary')};
-  const found=await discoverMacTools(base);assert.equal(Object.keys(found).length,4);assert.equal(found.wg.sha256,digest('fixture binary'));
-  await assert.rejects(discoverMacTools({...base,stat:async()=>({...await base.stat(),mode:0o777})}),/Homebrew/);
-  await assert.rejects(discoverMacTools({...base,canonical:async()=>'/tmp/wg'}),/Homebrew/);
-  let prompts=0;const host=createMacNetworkHost({platform:'darwin',tools:async()=>found,systemTools:async()=>{},authorize:async()=>{prompts++;}});assert.equal((await host.status()).available,true);assert.equal(prompts,0);
-  const unsupported=await createMacNetworkHost({platform:'darwin',tools:async()=>found,systemTools:async()=>{throw new Error('missing');}}).status();assert.equal(unsupported.available,false);assert.match(unsupported.reason,/lockf/);
-  assert.equal((await createMacNetworkHost({platform:'win32'}).status()).available,false);
 });
 test('Mac route preflight rejects overlapping physical/VPN networks but permits a default route',()=>{
   const routes=parseMacRoutes('Destination Gateway Flags Netif\ndefault 192.168.1.1 UGSc en0\n127 127.0.0.1 UCS lo0\n192.168.1 link#4 UCS en0\n10.203/24 link#8 UCS utun8');

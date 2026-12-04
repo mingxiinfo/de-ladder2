@@ -12,6 +12,7 @@ import { elevationError, proof, authentic, messages, runtimeRpc } from './elevat
 
 const workerFile = fileURLToPath(new URL('./windows-elevation-worker.mjs', import.meta.url));
 const sidPattern = /^S-1-5-[0-9-]+$/;
+const launchError = (code, message, status = 503) => Object.assign(elevationError(message, status), { code });
 const encoded = script => Buffer.from(script, 'utf16le').toString('base64');
 const powerShell = script => ({ command: join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
   // npm may run under PowerShell 7. Load only this Windows PowerShell's own system modules.
@@ -106,11 +107,12 @@ try {
 
 /** The fixed PowerShell guard owns both files until authenticated worker readiness.
  * Closing stdin also releases it if this parent exits; no privileged worker is killed. */
-export function startGuardedElevation(invocation) {
+export function startGuardedElevation(invocation, { signal, spawnProcess = spawn } = {}) {
   return new Promise((resolveLaunch, rejectLaunch) => {
+    if (signal?.aborted) { rejectLaunch(signal.reason); return; }
     const env = { ...process.env };
     for (const name of Object.keys(env)) if (/^(?:NODE_OPTIONS$|NODE_PATH$|ELECTRON_RUN_AS_NODE$|COR_|CORECLR_|COMPLUS_|DOTNET_STARTUP_HOOKS$|APPDOMAIN_MANAGER_ASM$|APPDOMAIN_MANAGER_TYPE$)/i.test(name)) delete env[name];
-    const child = spawn(invocation.command, invocation.args, { shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env });
+    const child = spawnProcess(invocation.command, invocation.args, { shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env });
     let reported = false, buffer = '', closed = false, releasePromise, finishClose;
     const completion = new Promise(resolve => { finishClose = resolve; });
     const release = () => {
@@ -122,11 +124,18 @@ export function startGuardedElevation(invocation) {
       })();
       return releasePromise;
     };
-    const failure = () => {
-      if (!reported) { reported = true; clearTimeout(deadline); rejectLaunch(elevationError('QP Tunnel 管理员授权启动失败，请重试。', 503)); }
-      void release();
+    const failure = error => {
+      if (!reported) {
+        reported = true; clearTimeout(deadline); signal?.removeEventListener('abort', aborted);
+        // The caller must not offer a retry while the old non-elevated guard
+        // still owns its executable locks or is awaiting a late RunAs reply.
+        void release().then(() => rejectLaunch(typeof error?.code === 'string' && error.code.startsWith('ELEVATION_') ? error
+          : launchError('ELEVATION_START_FAILED', 'QP Tunnel 管理员授权启动失败，请重试。')), rejectLaunch);
+      } else void release();
     };
-    const deadline = setTimeout(failure, invocation.timeoutMs);
+    const aborted = () => failure(signal.reason);
+    const deadline = signal ? null : setTimeout(() => failure(launchError('ELEVATION_CONSENT_TIMEOUT', '等待 Windows 管理员授权超时，尚未提交操作。请处理仍显示的授权弹窗后手动重试。')), invocation.timeoutMs);
+    signal?.addEventListener('abort', aborted, { once: true });
     child.stdin.on('error', () => {});
     child.stderr.on('data', () => {});
     child.stdout.on('data', chunk => {
@@ -136,10 +145,10 @@ export function startGuardedElevation(invocation) {
       const newline = buffer.indexOf('\n'); if (newline < 0) return;
       let result; try { result = JSON.parse(buffer.slice(0, newline)); } catch { failure(); return; }
       if (!['launched', 'cancelled', 'failed'].includes(result?.status)) { failure(); return; }
-      reported = true; clearTimeout(deadline); resolveLaunch({ result, release });
+      reported = true; clearTimeout(deadline); signal?.removeEventListener('abort', aborted); resolveLaunch({ result, release });
     });
     child.once('error', failure);
-    child.once('close', () => { closed = true; clearTimeout(deadline); finishClose(); if (!reported) failure(); });
+    child.once('close', () => { closed = true; clearTimeout(deadline); signal?.removeEventListener('abort', aborted); finishClose(); if (!reported) failure(); });
   });
 }
 
@@ -178,9 +187,11 @@ export async function launchElevatedRuntime({ stateDir, bundle, developmentMode,
   }
   const secret = randomBytes(32), id = randomBytes(16).toString('hex'), pipe = `\\\\.\\pipe\\qp-tunnel-elevation-${randomUUID()}`;
   const descriptor = join(stateDir, `.elevation-${randomUUID()}.json`);
-  let server, accepted, rpc, deadline, processWatch, failReady, launchGuard, completed = false;
+  let server, accepted, rpc, deadline, processWatch, failReady, launchGuard, guardPromise, cleanupPromise, completed = false, expired = false, phase = 'consent';
+  const abortLaunch = new AbortController();
   const sockets = new Set();
   const cleanupFile = () => unlink(descriptor).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  const stopListening = () => { for (const socket of sockets) socket.destroy(); if (server?.listening) server.close(); };
   try {
     const ciphertext = (await protectSession('protect', secret, run)).toString('base64');
     const bytes = Buffer.from(JSON.stringify({ schemaVersion: 1, id, pipe, sid, createdAt: Date.now(), parentPid: process.pid,
@@ -188,54 +199,83 @@ export async function launchElevatedRuntime({ stateDir, bundle, developmentMode,
       expectedRevision, ciphertext }));
     await writeFile(descriptor, bytes, { flag: 'wx', mode: 0o600 });
     if (await runChecked(secureFileScript, { path: descriptor, sid }, run, 'Windows 授权文件权限设置') !== 'ok') throw elevationError('安装授权文件权限设置失败。', 503);
+    const deadlineAt = Date.now() + timeoutMs;
+    let rejectStartup;
+    const startupFailure = new Promise((resolve, reject) => { rejectStartup = reject; });
+    startupFailure.catch(() => {});
     const ready = new Promise((resolveReady, rejectReady) => {
-      failReady = rejectReady;
-      deadline = setTimeout(() => rejectReady(elevationError('管理员授权未完成或安装会话启动超时。请使用当前 Windows 账号授权后重试。', 503)), timeoutMs);
+      failReady = error => {
+        if (completed || expired) return;
+        expired = true; clearTimeout(deadline); stopListening();
+        // Revoke the descriptor at expiry, including while RunAs is still pending.
+        cleanupPromise = cleanupFile(); cleanupPromise.catch(() => {});
+        abortLaunch.abort(error); rejectReady(error); rejectStartup(error);
+      };
+      deadline = setTimeout(() => failReady(phase === 'consent'
+        ? launchError('ELEVATION_CONSENT_TIMEOUT', '等待 Windows 管理员授权超时，尚未提交操作。请处理仍显示的授权弹窗后手动重试。')
+        : launchError('ELEVATION_STARTUP_TIMEOUT', '管理员授权已完成，但组件未能及时就绪，尚未提交操作。请等待组件结束后手动重试。')), timeoutMs);
       server = createServer(socket => {
         sockets.add(socket); socket.once('close', () => sockets.delete(socket));
-        if (accepted) { socket.destroy(); return; }
+        if (accepted || expired) { socket.destroy(); return; }
         let authenticated = false;
         const timeout = setTimeout(() => { if (!authenticated) socket.destroy(); }, 5000);
         const writer = messages(socket, message => {
+          if (expired) { socket.destroy(); return; }
           if (!authenticated) {
             if (message.type !== 'hello' || message.id !== id || !authentic(message.proof, proof(secret, 'worker', id))) { socket.destroy(); return; }
-            authenticated = true; clearTimeout(timeout); accepted = socket;
+            authenticated = true; phase = 'startup'; clearTimeout(timeout); accepted = socket;
             rpc = runtimeRpc(socket, writer);
             writer({ type: 'accepted', proof: proof(secret, 'parent', id) }); return;
           }
-          if (message.type === 'ready') { clearTimeout(deadline); completed = true; resolveReady(rpc); }
-          else if (message.type === 'startup-error') { rejectReady(elevationError(message.message || '管理员会话初始化失败。', 503)); }
+          if (message.type === 'ready') { resolveReady(rpc); }
+          else if (message.type === 'startup-error') { failReady(launchError('ELEVATION_START_FAILED', message.message || '管理员会话初始化失败。')); }
           else rpc.receive(message);
-        }, () => { clearTimeout(timeout); if (accepted === socket) { rpc?.disconnected(); if (!completed) rejectReady(elevationError('管理员会话启动中断。请重新确认授权。', 503)); } });
+        }, () => { clearTimeout(timeout); if (accepted === socket) { rpc?.disconnected(); if (!completed) failReady(launchError('ELEVATION_START_FAILED', '管理员会话启动中断。请重新确认授权。')); } });
       });
-      server.once('error', rejectReady);
+      server.once('error', failReady);
     });
     // Observe failures while the user is answering UAC, avoiding a rejected-promise leak.
     ready.catch(() => {});
     await new Promise((resolveListen, rejectListen) => { server.once('error', rejectListen); server.listen(pipe, resolveListen); });
+    if (expired) await ready;
     const invocation = launchElevationInvocation({ node: process.execPath, worker: workerFile, helper: bundle.elevationHelper?.executable,
       helperDigest: bundle.elevationHelper?.sha256, configDigest: bundle.elevationHelper?.configSha256, descriptor, digest: createHash('sha256').update(bytes).digest('hex') });
+    invocation.timeoutMs = Math.max(1, deadlineAt - Date.now());
+    // Readiness may precede the launcher's stdout, but a rejected deadline must
+    // immediately end startup rather than waiting for a second independent timer.
     let result;
-    if (bundle.elevationHelper && run === runProcess) { launchGuard = await startGuardedElevation(invocation); result = launchGuard.result; }
-    else { const launched = await run(invocation); try { result = JSON.parse(launched.stdout); } catch {} }
-    if (result?.status === 'cancelled') throw elevationError('已取消管理员授权，尚未开始安装。');
-    if (result?.status !== 'launched' || !Number.isSafeInteger(result.pid) || result.pid <= 0) throw elevationError('无法启动管理员安装会话。请确认 Windows 允许提权后重试。', 503);
+    if (bundle.elevationHelper && run === runProcess) {
+      guardPromise = startGuardedElevation(invocation, { signal: abortLaunch.signal });
+      launchGuard = await Promise.race([guardPromise, startupFailure]); result = launchGuard.result;
+    } else {
+      const launched = await Promise.race([run(invocation), startupFailure]);
+      if (launched?.exitCode === 0 && !launched.error && !launched.timedOut && !launched.outputLimited) try { result = JSON.parse(launched.stdout); } catch {}
+    }
+    if (result?.status === 'cancelled') throw launchError('ELEVATION_CANCELLED', '已取消管理员授权，尚未开始安装。', 409);
+    if (result?.status !== 'launched' || !Number.isSafeInteger(result.pid) || result.pid <= 0) throw launchError('ELEVATION_START_FAILED', '无法启动管理员安装会话。请确认 Windows 允许提权后重试。');
+    phase = 'startup';
     processWatch = setInterval(() => {
       if (completed) return;
       try { process.kill(result.pid, 0); }
       catch (error) { if (error.code === 'ESRCH') failReady(elevationError('管理员安装进程未能启动。请使用当前 Windows 账号确认授权，不支持切换到其他管理员账号。', 503)); }
     }, 1000);
     const channel = await ready;
+    if (expired) await startupFailure;
+    completed = true; clearTimeout(deadline);
     channel.sessionId = id;
     await cleanupFile();
     // Stop accepting any additional client. The one authenticated pipe remains reusable.
     server.close();
     return channel;
   } catch (error) {
-    for (const socket of sockets) socket.destroy();
-    if (server?.listening) server.close();
+    failReady?.(error); stopListening();
     throw error;
-  } finally { clearTimeout(deadline); clearInterval(processWatch); secret.fill(0); await launchGuard?.release(); await cleanupFile(); }
+  } finally {
+    clearTimeout(deadline); clearInterval(processWatch); secret.fill(0);
+    if (!completed) abortLaunch.abort(launchError('ELEVATION_START_FAILED', '管理员授权会话已结束。'));
+    const guard = launchGuard ?? await guardPromise?.catch(() => null);
+    await guard?.release(); await cleanupPromise; await cleanupFile();
+  }
 }
 
 /** Startup-only check: an orphan worker must finish before task recovery is allowed. */
@@ -257,7 +297,7 @@ export class ElevationRuntime {
     this.local = dependencies.localRuntime ?? new RuntimeController(state, runner, bundle, dependencies);
     this.platform = dependencies.platform ?? process.platform;
     this.session = null; this.pending = null; this.current = null; this.closing = false; this.identity = null; this.failure = null;
-    this.recovery = null; this.recovered = false; this.recoveryTimer = null; this.stopDisconnectWatch = null; this.authorizedProfileDigest = null;
+    this.recovery = null; this.recovered = false; this.recoveryTimer = null; this.stopDisconnectWatch = null; this.authorizedProfileDigest = null; this.retryNeedsIdle = false;
   }
   async initialize() {
     await this.local.initialize();
@@ -282,11 +322,16 @@ export class ElevationRuntime {
       try {
         const snapshot = await this.local.snapshot(saved);
         if (snapshot.status.busy || snapshot.status.managedHere) throw new ConflictError('请等待本机任务结束，并停止临时运行服务后再申请管理员授权。');
+        if (this.retryNeedsIdle) await (this.dependencies.assertElevationIdle ?? assertElevationIdle)(this.state.directory);
+        this.retryNeedsIdle = true;
         this.session = await (this.dependencies.launchElevatedRuntime ?? launchElevatedRuntime)({ stateDir: this.state.directory, bundle: this.bundle,
           developmentMode: this.dependencies.developmentMode ?? null, expectedRevision, sid: this.identity.sid });
+        this.retryNeedsIdle = false;
         this.authorizedProfileDigest = createPlan(saved.profile).profileDigest;
         this.stopDisconnectWatch = this.session.onDisconnect?.(() => { void this.recoverDisconnected().catch(() => {}); });
-        this.failure = null; await this.snapshot(); return { ...this.elevationStatus(), requesting: false };
+        // Worker readiness already completed initialization. Status reads are a
+        // separate request and must not extend the authorization timeout budget.
+        this.failure = null; return { ...this.elevationStatus(), requesting: false };
       } catch (error) { this.failure = error.message; throw error; }
       finally { this.pending = null; }
     })();
@@ -380,6 +425,7 @@ export class ElevationRuntime {
   adminAccount() { return this.session ? this.session.call('adminAccount') : this.local.adminAccount(); }
   adminToken(body) { return this.session ? this.session.call('adminToken', [body]) : this.local.adminToken(body); }
   services() { return this.session ? this.session.call('services') : this.local.services(); }
+  pairing(body) { return this.session ? this.session.call('pairing', [body]) : this.local.pairing(body); }
   serviceTask(id) { return this.session ? this.session.call('serviceTask', [id]) : this.local.serviceTask(id); }
   saveServices(body) { return this.session ? this.session.call('saveServices', [body]) : this.local.saveServices(body); }
   upgradeGateway(body) { return this.session ? this.session.call('upgradeGateway', [body]) : this.local.upgradeGateway(body); }

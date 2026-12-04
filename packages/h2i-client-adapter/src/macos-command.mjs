@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { isIP } from 'node:net';
-// No shell is selected by PATH; secrets are delivered through stdin, never argv.
+// No shell is selected by PATH. Privileged scripts contain no private keys.
 export async function macCommand(file,args,{input='',timeout=10000}={}){
   return new Promise((resolve,reject)=>{
     const child=spawn(file,args,{shell:false,stdio:['pipe','pipe','pipe'],env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin',LANG:'en_US.UTF-8'}});
@@ -25,8 +25,25 @@ export async function authorizeMacScript(script,{run=macCommand}={}){
 const encoded=value=>Buffer.from(String(value)).toString('base64');
 const assign=(name,value)=>`${name}=$(printf '%s' '${encoded(value)}' | /usr/bin/base64 -D)`;
 
+// BSD flock belongs to the inherited open file description, not the short-lived
+// Perl process. No modules, startup file, ambient Perl options or PATH lookup.
+export const macPerlLockCommand="/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C /usr/bin/perl -f -T -e 'exit(flock(STDIN, 6) ? 0 : 75)'";
+export function macLockProbeScript(){return `set -eu
+LOCK="$1"
+exec 9<>"$LOCK"
+${macPerlLockCommand} <&9
+# Reopen independently after the lock-taking Perl has exited. Inheriting the
+# parent's original descriptor here would test the same owner, not exclusion.
+if (exec 9<>"$LOCK"; ${macPerlLockCommand} <&9); then exit 1; else [ "$?" = 75 ] || exit 1; fi
+exec 9>&-
+(exec 9<>"$LOCK"; ${macPerlLockCommand} <&9)
+# The previous owner shell has exited; its lock must have been released too.
+(exec 9<>"$LOCK"; ${macPerlLockCommand} <&9)
+printf 'system-lock-ready\\n'
+`;}
+
 /** Generates only the fixed up/down protocol. No caller-supplied commands. */
-export function macNetworkScript(action,{names,profileId,uid,tools,config,configHash,publicKey,peerKey,clientPid,generation}){
+export function macNetworkScript(action,{names,profileId,uid,tools,config,configFile,configHash,publicKey,peerKey,clientPid,generation}){
   if(!['up','down'].includes(action)||!/^[a-f0-9]{64}$/.test(profileId)||!Number.isInteger(uid)||uid<0||!Number.isInteger(clientPid)||clientPid<1)throw new Error('Invalid macOS network request');
   if(!/^qph-[a-f0-9]{10}$/.test(names.name)||names.root!==`/Library/Application Support/QPTunnelConnect/${names.name}`||!/^([a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]+$/.test(names.zone)||names.resolver!==`/private/etc/resolver/${names.zone}`)throw new Error('Invalid owned macOS paths');
   if(isIP(names.dnsServer)!==4||names.resolverBody!==`# QP Tunnel Connect ${profileId}\nnameserver ${names.dnsServer}\ntimeout 2`)throw new Error('Invalid owned macOS resolver');
@@ -37,6 +54,8 @@ LC_ALL=C
 export PATH LC_ALL
 umask 077
 ${data.join('\n')}
+NATIVE=0
+BIN="$ROOT/bin"
 die(){ exit 1; }
 plain(){ [ ! -L "$1" ] && [ -f "$1" ] && [ "$(/usr/bin/stat -f %l "$1")" = 1 ]; }
 protected(){
@@ -51,18 +70,33 @@ digest(){ /usr/bin/shasum -a 256 "$1" | /usr/bin/awk '{print $1}'; }
 check_owner(){ plain "$ROOT/owner" && protected "$ROOT/owner" && [ "$(/bin/cat "$ROOT/owner")" = "$OWNER" ] || die; }
 acquire_lock(){
   LOCK="$ROOT/operation.lock"
-  plain /usr/bin/lockf && protected /usr/bin/lockf && [ -x /usr/bin/lockf ] || die
+  # Apple's single-version Perl may have official hardlinks. This exception is
+  # only for the fixed system binary, never for lock/config/tool resources.
+  [ ! -L /usr/bin/perl ] && [ -f /usr/bin/perl ] && protected /usr/bin/perl && [ -x /usr/bin/perl ] || die
   if [ ! -e "$LOCK" ] && [ ! -L "$LOCK" ]; then (set -C; : > "$LOCK") 2>/dev/null || true; fi
   plain "$LOCK" && protected "$LOCK" || die
-  # Apple's FD mode holds flock on the shell's open description. The inode is
-  # never unlinked; kernel release on exit/crash avoids stale-lock reclamation.
-  exec 9>"$LOCK"
-  /usr/bin/lockf -s -t 0 9 || die
+  # LOCK_EX | LOCK_NB = 6. Parent FD 9 retains the BSD kernel lock after Perl
+  # exits. Never unlink this inode or explicitly unlock it from a child.
+  exec 9<>"$LOCK"
+  ${macPerlLockCommand} <&9 || die
 }
 release_lock(){
   exec 9>&-
 }
-check_tools(){ for tool in wg wg-quick wireguard-go bash; do plain "$ROOT/bin/$tool" && protected "$ROOT/bin/$tool" && plain "$ROOT/bin/$tool.sha256" && protected "$ROOT/bin/$tool.sha256" && [ "$(digest "$ROOT/bin/$tool")" = "$(/bin/cat "$ROOT/bin/$tool.sha256")" ] || die; done; }
+select_driver(){
+  if [ -e "$ROOT/driver" ] || [ -L "$ROOT/driver" ]; then
+    plain "$ROOT/driver" && protected "$ROOT/driver" || die
+    DRIVER=$(/bin/cat "$ROOT/driver")
+    printf '%s' "$DRIVER" | /usr/bin/grep -Eq '^native-(v1|[a-f0-9]{16})$' || die
+    NATIVE=1; BIN="$ROOT/$DRIVER"
+  fi
+}
+check_tools(){
+  required='wg wg-quick wireguard-go bash'
+  if [ "$NATIVE" = 1 ]; then required='wg wireguard-go network-helper'; fi
+  ancestors "$BIN"
+  for tool in $required; do plain "$BIN/$tool" && protected "$BIN/$tool" && plain "$BIN/$tool.sha256" && protected "$BIN/$tool.sha256" && [ "$(digest "$BIN/$tool")" = "$(/bin/cat "$BIN/$tool.sha256")" ] || die; done
+}
 check_active(){
   plain "$ROOT/active" && protected "$ROOT/active" || die
   ACTIVE_HASH=$(/usr/bin/sed -n '1p' "$ROOT/active"); LOCAL_KEY=$(/usr/bin/sed -n '2p' "$ROOT/active"); PEER_KEY=$(/usr/bin/sed -n '3p' "$ROOT/active"); RECORDED_IFACE=$(/usr/bin/sed -n '5p' "$ROOT/active")
@@ -95,10 +129,18 @@ fi
 ancestors "$ROOT"; check_owner
 acquire_lock
 trap release_lock EXIT
-if [ ! -e "$ROOT/active" ]; then [ ! -L "$ROOT/active" ] && [ ! -e "$ROOT/$NAME.conf" ] && [ ! -L "$ROOT/$NAME.conf" ] && [ ! -e "$RESOLVER" ] && [ ! -L "$RESOLVER" ] && [ ! -e "/var/run/wireguard/$NAME.name" ] && [ ! -L "/var/run/wireguard/$NAME.name" ] || die; printf 'absent'; exit 0; fi
+if [ ! -e "$ROOT/active" ]; then [ ! -L "$ROOT/active" ] && [ ! -e "$ROOT/$NAME.conf" ] && [ ! -L "$ROOT/$NAME.conf" ] && [ ! -e "$RESOLVER" ] && [ ! -L "$RESOLVER" ] && [ ! -e "/var/run/wireguard/$NAME.name" ] && [ ! -L "/var/run/wireguard/$NAME.name" ] || die; for statefile in native-process native-process.next native-interface native-interface.next native-routes native-wg.conf; do [ ! -e "$ROOT/$statefile" ] && [ ! -L "$ROOT/$statefile" ] || die; done; printf 'absent'; exit 0; fi
+select_driver
 check_tools
-check_active; check_resolver; current_interface
-if [ -n "$IFACE" ]; then PATH="$ROOT/bin:$PATH" WG_QUICK_USERSPACE_IMPLEMENTATION="$ROOT/bin/wireguard-go" "$ROOT/bin/bash" "$ROOT/bin/wg-quick" down "$ROOT/$NAME.conf" 9>&- >/dev/null 2>&1 || die; fi
+check_active; check_resolver
+if [ "$NATIVE" = 1 ]; then
+  . "$BIN/network-helper"
+  native_down || die
+  IFACE=''; STALE_NAME=0
+else
+  check_active; check_resolver; current_interface
+  if [ -n "$IFACE" ]; then PATH="$ROOT/bin:$PATH" WG_QUICK_USERSPACE_IMPLEMENTATION="$ROOT/bin/wireguard-go" "$ROOT/bin/bash" "$ROOT/bin/wg-quick" down "$ROOT/$NAME.conf" 9>&- >/dev/null 2>&1 || die; fi
+fi
 if [ "$STALE_NAME" = 1 ]; then /bin/rm "/var/run/wireguard/$NAME.name"; fi
 [ ! -e "/var/run/wireguard/$NAME.name" ] || die
 check_resolver
@@ -107,24 +149,25 @@ if [ -e "$RESOLVER" ]; then /bin/rm "$RESOLVER"; fi
 /usr/bin/dscacheutil -flushcache >/dev/null 2>&1 || true
 printf 'cleaned'
 `;
-  if(!/^[a-f0-9]{64}$/.test(configHash??'')||!/^[a-f0-9-]{36}$/.test(generation??'')||![publicKey,peerKey].every(key=>/^[A-Za-z0-9+/]{43}=$/.test(key??''))||typeof config!=='string'||config.length>32768)throw new Error('Invalid macOS tunnel configuration');
+  if(!/^[a-f0-9]{64}$/.test(configHash??'')||!/^[a-f0-9-]{36}$/.test(generation??'')||![publicKey,peerKey].every(key=>/^[A-Za-z0-9+/]{43}=$/.test(key??''))||typeof config!=='string'||config.length>32768||typeof configFile!=='string'||!configFile.startsWith('/')||!configFile.endsWith(`/request-${generation}.conf`))throw new Error('Invalid macOS tunnel configuration');
+  const native=!!tools?.['network-helper'],toolDirectory=native?`native-${String(tools['network-helper'].sha256).slice(0,16)}`:'bin',required=native?['wg','wireguard-go','network-helper']:['wg','wg-quick','wireguard-go','bash'];
+  if(!tools||Object.keys(tools).length!==required.length||required.some(name=>!tools[name]))throw new Error('Missing macOS tools');
   const copies=Object.entries(tools).map(([name,tool])=>{
-    if(!['wg','wg-quick','wireguard-go','bash'].includes(name)||!/^[a-f0-9]{64}$/.test(tool.sha256)||typeof tool.path!=='string'||!tool.path.startsWith('/'))throw new Error('Invalid macOS tool');
+    if(!required.includes(name)||!/^[a-f0-9]{64}$/.test(tool.sha256)||typeof tool.path!=='string'||!tool.path.startsWith('/'))throw new Error('Invalid macOS tool');
     return `${assign('SOURCE',tool.path)}
 plain "$SOURCE" && [ "$(digest "$SOURCE")" = '${tool.sha256}' ] || die
-if [ ! -e "$ROOT/bin/${name}" ] && [ ! -L "$ROOT/bin/${name}" ]; then
-  [ ! -e "$ROOT/bin/${name}.sha256" ] && [ ! -L "$ROOT/bin/${name}.sha256" ] || die
-  /bin/cp -P "$SOURCE" "$ROOT/bin/${name}"
-  # The Homebrew source can change between validation and cp. Check the newly
+if [ ! -e "$ROOT/${toolDirectory}/${name}" ] && [ ! -L "$ROOT/${toolDirectory}/${name}" ]; then
+  [ ! -e "$ROOT/${toolDirectory}/${name}.sha256" ] && [ ! -L "$ROOT/${toolDirectory}/${name}.sha256" ] || die
+  /bin/cp -P "$SOURCE" "$ROOT/${toolDirectory}/${name}"
+  # A source can change between validation and cp. Check the newly
   # copied inode before any metadata operation; the destination is root-only.
-  plain "$ROOT/bin/${name}" && [ "$(digest "$ROOT/bin/${name}")" = '${tool.sha256}' ] || die
-  /usr/sbin/chown -h root:wheel "$ROOT/bin/${name}"
-  /bin/chmod 755 "$ROOT/bin/${name}"
-  (set -C; printf '%s' '${tool.sha256}' > "$ROOT/bin/${name}.sha256")
+  plain "$ROOT/${toolDirectory}/${name}" && [ "$(digest "$ROOT/${toolDirectory}/${name}")" = '${tool.sha256}' ] || die
+  /usr/sbin/chown -h root:wheel "$ROOT/${toolDirectory}/${name}"
+  /bin/chmod 755 "$ROOT/${toolDirectory}/${name}"
+  (set -C; printf '%s' '${tool.sha256}' > "$ROOT/${toolDirectory}/${name}.sha256")
 fi
-[ "$(digest "$ROOT/bin/${name}")" = '${tool.sha256}' ] || die`;
+[ "$(digest "$ROOT/${toolDirectory}/${name}")" = '${tool.sha256}' ] || die`;
   }).join('\n');
-  if(Object.keys(tools).length!==4)throw new Error('Missing macOS tools');
   return base+`
 ancestors '/Library/Application Support'
 if [ ! -e '/Library/Application Support/QPTunnelConnect' ]; then /bin/mkdir '/Library/Application Support/QPTunnelConnect'; /bin/chmod 755 '/Library/Application Support/QPTunnelConnect'; fi
@@ -135,6 +178,13 @@ ancestors "$ROOT"; check_owner
 acquire_lock
 trap release_lock EXIT
 [ ! -e "$ROOT/active" ] && [ ! -L "$ROOT/active" ] && [ ! -e "/var/run/wireguard/$NAME.name" ] && [ ! -L "/var/run/wireguard/$NAME.name" ] || die
+[ ! -e "$ROOT/$NAME.conf" ] && [ ! -L "$ROOT/$NAME.conf" ] && [ ! -e "$RESOLVER" ] && [ ! -L "$RESOLVER" ] || die
+for statefile in native-process native-process.next native-interface native-interface.next native-routes native-wg.conf; do [ ! -e "$ROOT/$statefile" ] && [ ! -L "$ROOT/$statefile" ] || die; done
+${native?`# Only a fully inactive owned installation may select a new pinned helper.
+select_driver
+NATIVE=1; BIN="$ROOT/${toolDirectory}"
+if [ ! -e "$BIN" ] && [ ! -L "$BIN" ]; then /bin/mkdir "$BIN"; fi
+ancestors "$BIN"`:`[ ! -e "$ROOT/driver" ] && [ ! -L "$ROOT/driver" ] || die`}
 if [ ! -e /private/etc/resolver ]; then /bin/mkdir /private/etc/resolver; /bin/chmod 755 /private/etc/resolver; fi
 ancestors /private/etc/resolver
 for existing in /private/etc/resolver/*; do
@@ -145,15 +195,38 @@ for existing in /private/etc/resolver/*; do
 done
 ${copies}
 check_tools
+${native?`if [ -e "$ROOT/driver.next" ] || [ -L "$ROOT/driver.next" ]; then plain "$ROOT/driver.next" && protected "$ROOT/driver.next" || die; /bin/rm "$ROOT/driver.next"; fi
+(set -C; printf '%s' '${toolDirectory}' > "$ROOT/driver.next")
+/bin/mv "$ROOT/driver.next" "$ROOT/driver"`:''}
 [ ! -e "$ROOT/$NAME.conf" ] && [ ! -L "$ROOT/$NAME.conf" ] || die
 for statusfile in "$ROOT/status" "$ROOT/status.next"; do if [ -e "$statusfile" ] || [ -L "$statusfile" ]; then plain "$statusfile" && protected "$statusfile" || die; /bin/rm "$statusfile"; fi; done
-printf '%s' '${encoded(config)}' | /usr/bin/base64 -D > "$ROOT/$NAME.conf"
-[ "$(digest "$ROOT/$NAME.conf")" = '${configHash}' ] || die
+CONFIG_PENDING=0; NETWORK_STARTED=0
+cleanup_before_network(){
+  # Both paths were absent under our operation lock. Only this request can
+  # create them; a failed handoff must not strand an unjournaled private file.
+  if [ "$CONFIG_PENDING" = 1 ] && [ "$NETWORK_STARTED" = 0 ]; then /bin/rm -f "$ROOT/$NAME.conf" "$ROOT/active"; fi
+  release_lock
+}
+trap cleanup_before_network EXIT
+${assign('CONFIG_SOURCE',configFile)}
+plain "$CONFIG_SOURCE" && [ "$(/usr/bin/stat -f %u "$CONFIG_SOURCE")" = '${uid}' ] && [ "$(/usr/bin/stat -f %Lp "$CONFIG_SOURCE")" = 600 ] && [ "$(/usr/bin/stat -f %z "$CONFIG_SOURCE")" -le 32768 ] && [ "$(digest "$CONFIG_SOURCE")" = '${configHash}' ] || die
+acl=$(/bin/ls -lde "$CONFIG_SOURCE") || die
+printf '%s\\n' "$acl" | /usr/bin/awk 'NR > 1 && /[[:space:]]allow[[:space:]]/ { bad=1 } END { exit bad }' || die
+CONFIG_PENDING=1
+/bin/cp -P "$CONFIG_SOURCE" "$ROOT/$NAME.conf"
+plain "$ROOT/$NAME.conf" && [ "$(digest "$ROOT/$NAME.conf")" = '${configHash}' ] || die
+/usr/sbin/chown -h root:wheel "$ROOT/$NAME.conf"
+/bin/chmod 600 "$ROOT/$NAME.conf"
 printf '%s\n%s\n%s\n%s\n' '${configHash}' '${publicKey}' '${peerKey}' '${generation}' > "$ROOT/active"
 /bin/chmod 644 "$ROOT/active"
 LOCAL_KEY='${publicKey}'; PEER_KEY='${peerKey}'
+${native?`check_active
+. "$BIN/network-helper"
+NETWORK_STARTED=1
+native_up || die
+[ -n "$IFACE" ] || die`:`NETWORK_STARTED=1
 PATH="$ROOT/bin:$PATH" WG_QUICK_USERSPACE_IMPLEMENTATION="$ROOT/bin/wireguard-go" "$ROOT/bin/bash" "$ROOT/bin/wg-quick" up "$ROOT/$NAME.conf" 9>&- >/dev/null 2>&1 || die
-current_interface; [ -n "$IFACE" ] || die
+current_interface; [ -n "$IFACE" ] || die`}
 printf '%s\n' "$IFACE" >> "$ROOT/active"
 [ ! -e "$RESOLVER" ] && [ ! -L "$RESOLVER" ] || die
 (set -C; printf '%s\n' "$RESOLVER_BODY" > "$RESOLVER")
@@ -164,8 +237,9 @@ printf '%s\n' "$IFACE" >> "$ROOT/active"
 (
   exec 9>&-
   while [ -f "$ROOT/active" ] && [ "$(/usr/bin/sed -n '4p' "$ROOT/active")" = '${generation}' ] && /bin/kill -0 ${clientPid} 2>/dev/null; do
+    ${native?`native_process && native_interface && [ "$NATIVE_ALIVE" = 1 ] && [ "$public_key" = "$LOCAL_KEY" ] || break`:''}
     stamp=$(/bin/date +%s)
-    handshake=$("$ROOT/bin/wg" show "$IFACE" latest-handshakes 2>/dev/null | /usr/bin/awk -v key="$PEER_KEY" '$1 == key && $2 ~ /^[0-9]+$/ {print $2}')
+    handshake=$("$BIN/wg" show "$IFACE" latest-handshakes 2>/dev/null | /usr/bin/awk -v key="$PEER_KEY" '$1 == key && $2 ~ /^[0-9]+$/ {print $2}')
     case "$handshake" in ''|*[!0-9]*) handshake=0;; esac
     [ -f "$ROOT/active" ] && [ "$(/usr/bin/sed -n '4p' "$ROOT/active")" = '${generation}' ] || break
     (umask 022; printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$PROFILE" "$IFACE" "$PEER_KEY" "$handshake" "$stamp" '${generation}' > "$ROOT/status.next")

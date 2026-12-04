@@ -88,6 +88,11 @@ export class ServiceGateway {
     }
     const forwarded = headers(req.headers, { websocket: upgrade });
     forwarded['x-forwarded-for'] = source; forwarded['x-forwarded-proto'] = 'https'; forwarded['x-forwarded-host'] = req.headers.host || '';
+    if (rule.access === 'public' && source === this.profile.network.domesticAddress) {
+      // Only the owned Domestic hop can describe the public HTTP/TLS connection.
+      if (['http','https'].includes(req.headers['x-forwarded-proto'])) forwarded['x-forwarded-proto'] = req.headers['x-forwarded-proto'];
+      forwarded['x-forwarded-host'] = `${new URL(this.profile.access.publicBaseUrl).hostname}:${rule.domesticPort}`;
+    }
     const request = rule.upstream.scheme === 'https' ? httpsRequest : httpRequest;
     const proxy = request({ hostname: rule.upstream.host, port: rule.upstream.port, path: req.url, method: req.method,
       headers: forwarded, agent: false, maxHeaderSize: 16384, ...(rule.upstream.scheme === 'https' ? { rejectUnauthorized: true, ca: [...rootCertificates, this.tls.ca] } : {}) }, response => {

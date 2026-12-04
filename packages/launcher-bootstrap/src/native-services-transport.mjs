@@ -7,10 +7,14 @@ export const validServiceTaskId = value => typeof value === 'string' && taskPatt
 
 /** Fixed local Identity destination. No URL, host, TLS option or token comes from HTTP. */
 export async function nativeServicesRequest(runtime, options = {}, { request = httpsRequest, read = readFile } = {}) {
-  if (!options || Object.keys(options).some(key => !['method', 'taskId', 'body'].includes(key))) throw error(400, 'LOCAL_SERVICES_REQUEST', '服务请求参数无效。');
-  const { method = 'GET', taskId, body } = options;
-  if (!['GET', 'PUT'].includes(method) || taskId !== undefined && (!validServiceTaskId(taskId) || method !== 'GET')
-      || method === 'GET' && body !== undefined || method === 'PUT' && (!body || typeof body !== 'object' || Array.isArray(body))) throw error(400, 'LOCAL_SERVICES_REQUEST', '服务请求参数无效。');
+  if (!options || Object.keys(options).some(key => !['method', 'taskId', 'body', 'resource'].includes(key))) throw error(400, 'LOCAL_SERVICES_REQUEST', '服务请求参数无效。');
+  const { method = 'GET', taskId, body, resource = 'services' } = options;
+  const pairing = resource === 'pairing';
+  if (!['services', 'pairing'].includes(resource) || !(pairing ? ['GET', 'POST', 'DELETE'] : ['GET', 'PUT']).includes(method)
+      || taskId !== undefined && (pairing || !validServiceTaskId(taskId) || method !== 'GET')
+      || ['GET', 'DELETE'].includes(method) && body !== undefined
+      || ['PUT', 'POST'].includes(method) && (!body || typeof body !== 'object' || Array.isArray(body))
+      || pairing && body && Object.keys(body).length) throw error(400, 'LOCAL_SERVICES_REQUEST', '服务请求参数无效。');
   const port = runtime?.profile?.internal?.ports?.identity, zone = runtime?.profile?.access?.dns?.zone, key = runtime?.secrets?.opsToken;
   if (!Number.isInteger(port) || port < 1 || port > 65535 || typeof zone !== 'string' || !/^[a-z0-9.-]+$/i.test(zone)
       || typeof key !== 'string' || !key || /[\r\n]/.test(key)) throw error(409, 'LOCAL_SERVICES_CONFIGURATION', '本机管理连接配置无效。');
@@ -27,7 +31,7 @@ export async function nativeServicesRequest(runtime, options = {}, { request = h
     const deadline = setTimeout(() => { unavailable(); response?.destroy(); outgoing?.destroy(); }, 10000);
     let outgoing;
     try {
-      outgoing = request({ hostname: '127.0.0.1', port, method, path: '/admin-api/native/services' + (taskId ? '/tasks/' + taskId : ''),
+      outgoing = request({ hostname: '127.0.0.1', port, method, path: '/admin-api/native/' + resource + (taskId ? '/tasks/' + taskId : ''),
         servername: `launcher.${zone}`, ca, rejectUnauthorized: true, agent: false,
         headers: { Host: host, 'x-qp-native-console-key': key, Accept: 'application/json', ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}) } }, incoming => {
         response = incoming; const chunks = []; let size = 0;
@@ -40,7 +44,7 @@ export async function nativeServicesRequest(runtime, options = {}, { request = h
           if (incoming.statusCode < 200 || incoming.statusCode >= 300) {
             const status = Number.isInteger(incoming.statusCode) && incoming.statusCode >= 400 && incoming.statusCode <= 599 ? incoming.statusCode : 503;
             // Only the fixed native API's safe service error contract is forwarded.
-            const safe = typeof value?.code === 'string' && /^(?:SERVICE_|LOCAL_SERVICES_)[A-Z0-9_]+$/.test(value.code);
+            const safe = typeof value?.code === 'string' && /^(?:SERVICE_|LOCAL_SERVICES_|PAIRING_)[A-Z0-9_]+$/.test(value.code);
             finish(error(status, safe ? value.code : 'LOCAL_SERVICES_UNAVAILABLE', safe && typeof value.message === 'string' ? value.message : '服务请求未完成，请核对当前状态后重试。')); return;
           }
           finish(null, value);

@@ -4,11 +4,12 @@ import { access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveDevRuntime, createDevelopmentBundle } from '../../launcher-bootstrap/scripts/dev.mjs';
+import { desktopMode } from '../src/mode.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url)), ownRoot = fileURLToPath(new URL('../', import.meta.url));
 export function parseDevArguments(args) {
   const options = { root, stateDir: join(root, '.state', 'launcher-desktop', `${process.platform}-${process.arch}`), port: 0, prepareBundle: false, show: true };
-  args = [...args];
+  const selection = desktopMode(args); options.mode = selection.mode; args = selection.args;
   while (args.length) {
     const flag = args.shift();
     if (flag === '--prepare-bundle') options.prepareBundle = true;
@@ -23,13 +24,23 @@ export function parseDevArguments(args) {
 }
 export async function main(args = process.argv.slice(2)) {
   const options = parseDevArguments(args);
-  if (options.help) { console.log('QP Tunnel 桌面开发\n  npm run desktop:dev             当前源码 UI/API\n  npm run desktop:bundle          当前源码快照，完整安装验证\n  --electron <绝对可执行路径>      或设置 ELECTRON_EXECUTABLE\n  --runtime-bundle <清单.json> --state-dir <目录> --port <端口>\n  首次安装依赖：npm run setup:desktop'); return; }
+  if (options.help) { console.log('QP Tunnel 桌面开发\n  npm run desktop:dev             当前源码 UI/API\n  npm run desktop:bundle          当前源码快照，完整安装验证\n  npm run desktop:dev -- --qp-mode=connect   同一应用连接其他设备\n  --electron <绝对可执行路径>      或设置 ELECTRON_EXECUTABLE\n  --runtime-bundle <清单.json> --state-dir <目录> --port <端口>\n  首次安装依赖：npm run setup:desktop；连接模式另需 npm run connect:setup'); return; }
   let electron = options.electron || process.env.ELECTRON_EXECUTABLE;
   if (!electron) {
     const require = createRequire(join(ownRoot, 'package.json'));
     try { electron = require('electron'); } catch { throw new Error('请先运行 npm --prefix packages/launcher-desktop ci，或通过 --electron 指定已验证的 Electron。'); }
   }
   electron = resolve(electron); await access(electron);
+  if (options.mode === 'connect') {
+    if (options.prepareBundle || options.bundleFile) throw new Error('连接模式不使用 Internal 运行快照；请使用 desktop:dev -- --qp-mode=connect。');
+    const invocation = [join(ownRoot, 'electron', 'main.mjs'), '--qp-mode=connect'];
+    if (options.smokeOutput) invocation.push(`--native-ui-smoke-output=${options.smokeOutput}`);
+    const env = { ...process.env };
+    for (const key of ['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'NODE_PATH', 'QP_TUNNEL_SOURCE_ROOT']) delete env[key];
+    const child = spawn(electron, invocation, { cwd: root, windowsHide: !options.show, stdio: 'inherit', env, shell: false });
+    child.once('error', error => { console.error(error.message); process.exitCode = 1; });
+    child.once('exit', code => { process.exitCode = code ?? 1; }); return child;
+  }
   console.log('正在校验运行组件…');
   let runtime = await resolveDevRuntime(options);
   if (options.prepareBundle) { console.log('正在生成源码快照…'); runtime = await createDevelopmentBundle(runtime, options); }

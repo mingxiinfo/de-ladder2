@@ -31,3 +31,22 @@ body[data-view=advanced] .advanced{border-top:1px solid var(--qp-line);padding-t
 .local-admin-panel,.local-services-access{margin-top:22px;padding:24px;border:1px solid var(--qp-line);border-radius:16px;background:var(--qp-bg-1)}.local-admin-heading{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:14px}.local-admin-heading h2{margin-bottom:6px}.local-admin-details{margin:16px 0;display:grid;gap:14px;font-size:12px}.local-admin-details>div{display:grid;grid-template-columns:86px 1fr;gap:12px}.local-admin-details dt{color:var(--qp-text-3)}.local-admin-details dd{margin:0;overflow-wrap:anywhere}.local-admin-details a{color:var(--qp-primary)}#admin-password-reset-form{margin-top:17px}#admin-reset-status{white-space:pre-wrap;overflow-wrap:anywhere;max-width:360px}#gateway-upgrade{margin-top:12px}#gateway-upgrade-status{margin-top:8px}.local-services-access{margin-top:0}.local-services-access p{margin:13px 0 20px}#local-services-root:empty{display:none}body[data-view=services] .setup{width:min(100%,1180px);padding-bottom:24px}body[data-view=services] .sv-app h1{outline:none}@media(max-width:650px){.local-admin-heading{align-items:flex-start;flex-direction:column}.local-admin-panel,.local-services-access{padding:20px}.primary-nav{gap:1px}.primary-nav button{font-size:10px;padding:8px}.local-admin-details>div{grid-template-columns:1fr;gap:4px}}
 
 .client-connection{margin-top:22px;padding-top:22px;border-top:1px solid var(--qp-line)}.client-connection .local-admin-heading{align-items:flex-start}.client-connection .local-admin-heading>div{min-width:0}.client-connection .qp-button{flex-shrink:0}.connection-steps{padding-left:19px;margin:14px 0;font-size:12px;line-height:1.9;color:var(--qp-text-2)}.connection-steps li{padding-left:4px;margin-bottom:5px}#admin-token-panel>p,#admin-token-result>p{margin:12px 0;font-size:12px;line-height:1.8}#admin-token-result{margin-top:16px}#admin-token-value{font-family:Consolas,monospace;font-size:12px}#admin-token-api{overflow-wrap:anywhere}#admin-token-result .actions{justify-content:flex-start;gap:10px}
+/* Product tools use the same cards as the setup and service surfaces. */
+.setup-purpose { margin: -8px 0 20px; color: var(--qp-text-2); font-size: 12px; line-height: 1.8; }
+.setup-purpose p { margin: 6px 0; }
+.setup-purpose .qp-button { min-height: 28px; padding: 2px 6px; font-size: inherit; }
+body[data-view=advanced] .setup-purpose { display: none; }
+.connect-shortcut{display:flex;align-items:center;gap:22px;margin-bottom:24px;padding:20px 22px;border:1px solid #dedafb;border-radius:14px;background:#f2f0ff}.connect-shortcut>div{min-width:0;flex:1}.connect-shortcut h2{font-size:17px;margin:0 0 7px}.connect-shortcut p{font-size:12px;line-height:1.8;color:var(--qp-text-2);margin:0}.connect-shortcut small{display:block;font-size:11px;line-height:1.7;color:var(--qp-text-3);margin-top:6px}.connect-shortcut>.qp-button{flex-shrink:0;white-space:nowrap}.service-status{grid-template-columns:repeat(2,1fr)}.protocol-details>p{margin-top:12px;font-size:12px;line-height:1.7;color:var(--qp-text-3)}body[data-view=advanced] .connect-shortcut,body[data-view=services] .connect-shortcut{display:none}@media(max-width:650px){.connect-shortcut{align-items:flex-start;flex-direction:column;gap:14px;padding:18px}.connect-shortcut>.qp-button{width:100%}}
+.feature-card { margin-top: 20px; padding: 24px; }
+.feature-card h2, .pairing-card h2 { margin: 0 0 12px; }
+.feature-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0; }
+.demo-port-editor { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-top: 18px; }
+.demo-port-editor .qp-field { width: 230px; max-width: 100%; }
+.demo-network-note { padding: 12px 14px; border: 1px solid var(--qp-line-strong); border-radius: 10px; background: var(--qp-bg-hover); font-size: 12px; line-height: 1.8; }
+.feature-facts { display: grid; gap: 14px; overflow-wrap: anywhere; }
+.feature-facts > div { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px; }
+.feature-facts dt { color: var(--qp-text-3, #747b91); }
+.feature-facts dd { margin: 0; }
+.pairing-card { padding-top: 24px; margin-top: 24px; border-top: 1px solid #e1e3ef; }
+#pairing-code, #pairing-password { font-size: 22px; letter-spacing: .08em; font-weight: 700; }
+@media (max-width: 600px) { .feature-facts > div { grid-template-columns: 1fr; gap: 4px; } }

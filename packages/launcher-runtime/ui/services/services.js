@@ -76,6 +76,9 @@ export function createServicesController({ request, onChange = () => {}, makeReq
       try {
         const snapshot = await request(API, { method: 'GET' });
         if (!Number.isInteger(snapshot?.revision) || !Array.isArray(snapshot.services) || !Array.isArray(snapshot.appliedServices)) throw new Error('服务配置响应不完整，请稍后重试。');
+        // A quiet read can overlap a PUT. Do not consume its in-flight request
+        // or replace an already acknowledged newer revision with a stale read.
+        if (state.saving || snapshot.revision < (state.snapshot?.revision ?? 0)) return state.snapshot;
         const previousRevision = state.snapshot?.revision;
         // A lost PUT response is resolved only by finding that exact request's task.
         const acknowledged = pendingRequest && (snapshot.task?.requestId === pendingRequest.requestId || taskId(snapshot.task) === pendingRequest.requestId);
@@ -116,12 +119,15 @@ export function createServicesController({ request, onChange = () => {}, makeReq
     } finally { state.saving = false; emit(); }
   }
   async function poll() {
+    if (!active() && !state.saving && !state.authError && state.snapshot?.capabilities?.publicHttpStatus === 'checking') { await load({ quiet: true }); return; }
     const id = taskId(state.snapshot?.task);
     if (!id || !active() || state.saving || state.authError) return;
+    const revision = state.snapshot.revision;
     try {
       const result = await request(`${API}/tasks/${encodeURIComponent(id)}`, { method: 'GET' });
       const task = result?.task ?? result;
       if (taskId(task) !== id || typeof task.status !== 'string') throw new Error('任务响应不完整，请刷新核对。');
+      if (state.snapshot.revision !== revision || taskId(state.snapshot.task) !== id || !active()) return;
       state.snapshot = { ...state.snapshot, task: copy(task) }; emit();
       if (!active()) await load({ quiet: true });
     } catch (error) { reportError(error); emit(); }
@@ -153,7 +159,7 @@ export function mountServices(root, options = {}) {
   const browser = options.request ? null : createBrowserTransport();
   const request = options.request ?? browser.request;
   const sessionProvider = options.session ?? browser?.session ?? { authenticated: true, canManage: true };
-  let session = null, editorId = null, editorOpen = false, domesticLinked = true, internalAutomatic = false, destroyed = false, timer = null;
+  let session = null, editorId = null, editorRevision = null, editorOpen = false, domesticLinked = true, internalAutomatic = false, destroyed = false, timer = null;
   const expandedFailures = new Set();
   const node = (tag, className, text) => { const element = doc.createElement(tag); if (className) element.className = className; if (text !== undefined) element.textContent = String(text); return element; };
   root.innerHTML = `<section class="sv-app">
@@ -170,7 +176,7 @@ export function mountServices(root, options = {}) {
       </div>
       <p class="sv-route-preview" role="status" data-role="route-preview"></p>
       <p class="sv-port-note" data-role="auto-port-upgrade" hidden>当前后台不支持自动选择中转端口。请在 Internal 的“高级设置 → 更新网关组件”中升级；也可展开下方高级设置，手动维护端口。</p>
-      <p class="sv-public-note" data-role="public-note" hidden>此服务将允许公网访问。请确认业务自身具有所需的登录与权限控制，并放行 Domestic 对应端口；网关不会代替业务登录。</p>
+      <p class="sv-public-note" data-role="public-note" hidden>此服务将允许公网访问。请在云安全组和 Domestic 主机防火墙中放行配置的公网端口。请确认业务自身具有所需的登录与权限控制；网关不会代替业务登录。</p>
       <details class="sv-advanced" data-role="advanced"><summary>高级设置 · 协议与转发端口</summary><div class="sv-fields">
         <label class="sv-field"><span>协议</span><select name="protocol"><option value="http">网页 · HTTPS / WebSocket</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>
         <label class="sv-field"><span>Internal 中转端口</span><input name="internalPort" type="number" min="1" max="65535" step="1" inputmode="numeric" placeholder="自动选择空闲端口"><small data-role="auto-port-status"></small><button class="sv-button sv-button-quiet" type="button" data-action="auto-internal">自动选择</button></label>
@@ -198,6 +204,7 @@ export function mountServices(root, options = {}) {
   const controller = createServicesController({ request, onChange: render, makeRequestId: options.makeRequestId });
   const button = (label, handler, { disabled = false, danger = false } = {}) => { const item = node('button', `sv-button sv-button-quiet${danger ? ' sv-button-danger' : ''}`, label); item.type = 'button'; item.disabled = disabled; item.addEventListener('click', handler); return item; };
   function blocked() { const state = controller.state; return !canManage() || session.needsReauthentication === true || !state.snapshot || state.loading || state.saving || controller.active() || state.conflict || state.uncertain || state.authError; }
+  const editorOutdated = () => editorOpen && editorRevision !== controller.state.snapshot?.revision;
   function supportsAutomaticPort() { return controller.state.snapshot?.capabilities?.autoInternalPort === true; }
   function render(state) {
     if (destroyed) return;
@@ -206,7 +213,7 @@ export function mountServices(root, options = {}) {
     get('session-message').textContent = state.authError ? '登录状态或会话验证已失效，请重新验证后再试。' : session?.unavailable ? '暂时无法读取登录状态，请稍后重试。' : !session?.authenticated ? '请先登录管理账号，再管理服务端口。' : !session?.canManage ? '当前账号没有管理权限。' : '当前登录需要重新验证后才能修改服务。';
     get('login').textContent = session?.authenticated ? '重新验证身份' : '登录管理账号';
     get('login').target = session?.authenticated ? '_blank' : '_self'; get('login').rel = 'noopener noreferrer';
-    get('error').hidden = !state.error;
+    get('error').hidden = !state.error && !state.conflict;
     get('error-message').textContent = state.conflict ? `${state.error || '配置已在其他窗口更新。'} 本页草稿已保留，请核对后重新编辑。` : state.error;
     get('conflict-actions').hidden = !state.conflict;
     get('task-failure').hidden = !failed;
@@ -221,7 +228,11 @@ export function mountServices(root, options = {}) {
     get('enabled').textContent = snapshot ? String(snapshot.appliedServices.filter(item => item.enabled).length) : '—';
     get('revision').textContent = snapshot ? `已保存版本 ${snapshot.revision} · 已应用版本 ${snapshot.appliedRevision ?? '—'}` : '尚未读取配置';
     action('add').disabled = blocked(); action('refresh').disabled = state.loading || state.saving;
-    get('form-save').disabled = blocked();
+    get('form-save').disabled = blocked() || editorOutdated();
+    if (editorOutdated()) {
+      get('form-error').hidden = false;
+      get('form-error').textContent = '服务配置已更新，本页输入仍保留。请先复制需要保留的内容，取消后重新打开最新配置再保存。';
+    }
     for (const input of get('editor').querySelectorAll('input,select')) input.disabled = state.saving || controller.active();
     get('pending').hidden = !(state.dirty || state.uncertain || (snapshot && snapshot.revision !== snapshot.appliedRevision && FAILED.has(snapshot.task?.status)));
     get('pending-message').textContent = state.uncertain ? '提交结果尚未确认。重试将使用同一请求，不会新建重复任务。' : state.dirty ? '有尚未提交的更改；已生效的转发仍以服务器记录为准。' : '上次应用未完成，可核对执行记录后重新应用。';
@@ -244,6 +255,9 @@ export function mountServices(root, options = {}) {
       const endpoint = serviceEndpoint(service, snapshot?.ports);
       if (endpoint && service.protocol === 'http' && service.enabled && status.kind === 'applied' && !removed) { const link = node('a', 'sv-endpoint', endpoint); link.href = endpoint; link.target = '_blank'; link.rel = 'noopener noreferrer'; access.append(link); }
       else access.append(node('span', 'sv-endpoint', endpoint || '访问地址待配置'));
+      if (endpoint && service.protocol === 'http' && service.access === 'public' && snapshot?.capabilities?.publicHttp === true && service.enabled && status.kind === 'applied' && !removed) {
+        const http = endpoint.replace(/^https:/, 'http:'), link = node('a', 'sv-endpoint', http); link.href = http; link.target = '_blank'; link.rel = 'noopener noreferrer'; access.append(link);
+      }
       access.append(scope);
       if (!service.enabled) access.append(node('span', 'sv-tag', '关闭'));
       const actions = node('div', 'sv-service-actions');
@@ -273,8 +287,12 @@ export function mountServices(root, options = {}) {
   function editorVisibility() {
     get('public-note').hidden = field('access').value !== 'public';
     get('scheme-field').hidden = field('protocol').value !== 'http';
-    get('public-note').textContent = (field('protocol').value === 'http' ? '网页公网入口使用 HTTPS（含 WebSocket），即使本机业务使用 HTTP；请用 https://公网地址:Domestic端口/ 访问。' : '此服务将允许公网访问。')
-      + '请确认业务自身具有所需的登录与权限控制，并放行 Domestic 对应端口；网关不会代替业务登录。';
+    const domestic = Number(field('domesticPort').value), transport = field('protocol').value === 'udp' ? 'UDP' : 'TCP';
+    const firewallNotice = Number.isInteger(domestic) && domestic >= 1 && domestic <= 65535
+      ? `请在云安全组和 Domestic 主机防火墙中放行 ${transport} ${domestic} 入站（Domestic 公网端口）。`
+      : `请先填写有效的 Domestic 公网端口，再在云安全组和 Domestic 主机防火墙中放行对应 ${transport} 入站端口。`;
+    get('public-note').textContent = (field('protocol').value === 'http' ? controller.state.snapshot?.capabilities?.publicHttp === true ? '网页公网入口同一端口支持 HTTP 和 HTTPS（含 WebSocket）。HTTP 为明文连接，敏感业务建议使用 HTTPS。' : '当前已确认的网页公网入口使用 HTTPS（含 WebSocket），即使本机业务使用 HTTP；HTTP 支持需更新网关组件并核对公网状态。' : '此服务将允许公网访问。')
+      + firewallNotice + '请确认业务自身具有所需的登录与权限控制；网关不会代替业务登录。';
     const upstream = Number(field('upstreamPort').value), internal = Number(field('internalPort').value);
     get('port-note').hidden = internalAutomatic || !Number.isInteger(upstream) || upstream < 1 || upstream > 65535 || upstream !== internal;
     get('auto-port-upgrade').hidden = supportsAutomaticPort();
@@ -290,7 +308,7 @@ export function mountServices(root, options = {}) {
   }
   function openEditor(value) {
     const service = value ? copy(value) : newService(options.makeRequestId?.(), { autoInternalPort: supportsAutomaticPort() });
-    editorId = service.id; editorOpen = true; domesticLinked = service.upstream.port === service.domesticPort; internalAutomatic = service.internalPort === null && supportsAutomaticPort();
+    editorId = service.id; editorRevision = controller.state.snapshot?.revision; editorOpen = true; domesticLinked = service.upstream.port === service.domesticPort; internalAutomatic = service.internalPort === null && supportsAutomaticPort();
     get('editor-title').textContent = value ? '编辑服务' : '新增服务';
     for (const name of ['name', 'protocol', 'internalPort', 'domesticPort', 'access']) field(name).value = service[name] ?? '';
     field('upstreamPort').value = service.upstream.port; field('upstreamHost').value = service.upstream.host; field('scheme').value = service.upstream.scheme ?? 'http'; field('enabled').checked = service.enabled;
@@ -298,7 +316,7 @@ export function mountServices(root, options = {}) {
     for (const option of field('protocol').options) option.disabled = !protocols.includes(option.value);
     if (!protocols.includes(field('protocol').value) && !value && protocols.length) field('protocol').value = protocols[0];
     get('advanced').open = !supportsAutomaticPort();
-    get('form-error').hidden = true; get('editor').hidden = false; editorVisibility(); field('name').focus();
+    get('form-error').hidden = true; get('editor').hidden = false; get('form-save').disabled = blocked(); editorVisibility(); field('name').focus();
   }
   function closeEditor() { editorOpen = false; editorId = null; get('editor').hidden = true; }
   async function refreshSession() {
@@ -327,7 +345,7 @@ export function mountServices(root, options = {}) {
   field('upstreamHost').addEventListener('input', editorVisibility);
   field('access').addEventListener('change', editorVisibility); field('protocol').addEventListener('change', editorVisibility);
   get('editor').addEventListener('submit', async event => {
-    event.preventDefault(); if (!editorOpen || blocked()) return;
+    event.preventDefault(); if (!editorOpen || blocked() || editorOutdated()) return;
     const service = { id: editorId, name: field('name').value.trim(), protocol: field('protocol').value,
       upstream: { host: field('upstreamHost').value.trim(), port: Number(field('upstreamPort').value), ...(field('protocol').value === 'http' ? { scheme: field('scheme').value } : {}) },
       internalPort: internalAutomatic ? null : Number(field('internalPort').value), domesticPort: Number(field('domesticPort').value), access: field('access').value, enabled: field('enabled').checked };
@@ -339,7 +357,7 @@ export function mountServices(root, options = {}) {
   });
   async function tick() { if (destroyed) return; await controller.poll(); if (!destroyed) timer = setTimeout(tick, options.pollInterval ?? 2000); }
   const ready = refreshSession().finally(() => { if (!destroyed) timer = setTimeout(tick, options.pollInterval ?? 2000); });
-  return { ready, controller, refresh: () => controller.load(), destroy() { destroyed = true; clearTimeout(timer); controller.dispose(); root.removeEventListener('click', onClick); root.replaceChildren(); } };
+  return { ready, controller, refresh: () => controller.load(), edit(service) { if (destroyed || blocked() || controller.state.dirty) return false; openEditor(service); return true; }, destroy() { destroyed = true; clearTimeout(timer); controller.dispose(); root.removeEventListener('click', onClick); root.replaceChildren(); } };
 }
 
 if (typeof document !== 'undefined') {
