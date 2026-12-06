@@ -38,6 +38,8 @@ test('package plans are finite, current-host/current-arch only, with truthful lo
   for (const platform of ['win32', 'darwin']) for (const arch of ['x64', 'arm64']) {
     const common = { platform, arch, hostPlatform: platform, hostArch: arch };
     const dir = packagingPlan({ ...common, mode: 'dir' }), dist = packagingPlan(common);
+    assert.equal(dir.productName, 'QP Tunnel');
+    assert.equal(dir.executable.endsWith(platform === 'darwin' ? '/QP Tunnel.app/Contents/MacOS/QP Tunnel' : '/QP Tunnel.exe'), true);
     assert.deepEqual(dir.targets, ['dir']); assert.deepEqual(dist.targets, platform === 'darwin' ? ['dmg', 'zip'] : ['zip']);
     assert.equal(dir.signing.notarized, false); assert.equal(dir.signing.published, false);
     assert.equal(dir.signing.status, platform === 'darwin' ? 'local-ad-hoc' : 'unsigned');
@@ -53,6 +55,8 @@ test('builder configuration uses dist root, app directory and fixed non-publishi
   for (const platform of ['darwin', 'win32']) {
     const networkResources = { arch: 'arm64', directory: join(clientRepository, '.state/network-fixture'), target: 'wireguard/darwin-arm64' };
     const plan = packagingPlan({ platform, arch: 'arm64', hostPlatform: platform, hostArch: 'arm64' }), config = clientBuilderConfiguration({ plan, stageRoot, outputRoot, electron, networkResources });
+    assert.equal(config.productName, 'QP Tunnel'); assert.equal(config.executableName, 'QP Tunnel');
+    assert.equal(config.appId, 'com.qpjoy.connect'); assert.equal(config.artifactName, 'QP-Tunnel-${version}-${os}-${arch}.${ext}');
     assert.equal(config.asar, false); assert.equal(config.extends, null); assert.equal(config.npmRebuild, false); assert.equal(config.nodeGypRebuild, false);
     assert.equal(config.electronDist, electron.dist); assert.equal(config.directories.app, join(stageRoot, 'app'));
     assert.equal(config.publish, null); assert.equal(config.mac.identity, '-'); assert.equal(config.mac.notarize, false); assert.equal(config.mac.hardenedRuntime, false);
@@ -65,7 +69,7 @@ test('builder configuration uses dist root, app directory and fixed non-publishi
 });
 
 test('Mac signer overrides a selected real identity and drops all credential-bearing signing options', async () => {
-  const app = join(clientRepository, 'dist/fixture/QP Tunnel Connect.app'), calls = [], ignored = () => false;
+  const app = join(clientRepository, 'dist/fixture/QP Tunnel.app'), calls = [], ignored = () => false;
   const options = { app, platform: 'darwin', type: 'distribution', version: '45.5.0', identity: 'Developer ID Application: Fixture-Team',
     identityValidation: true, keychain: '/fixture/login.keychain', provisioningProfile: '/fixture/profile', preEmbedProvisioningProfile: true,
     strictVerify: true, preAutoEntitlements: false, ignore: ignored, binaries: ['/fixture/external'],
@@ -79,7 +83,7 @@ test('Mac signer overrides a selected real identity and drops all credential-bea
   assert.equal(pinnedTool(join(app, 'Contents/Resources/wireguard/darwin-arm64/wg')), true);
   assert.equal(pinnedTool(join(app, 'Contents/Resources/wireguard/darwin-x64/wireguard-go')), true);
   assert.equal(pinnedTool(join(app, 'Contents/Resources/wireguard/darwin-arm64/unknown')), false);
-  assert.equal(pinnedTool(join(app, 'Contents/MacOS/QP Tunnel Connect')), false);
+  assert.equal(pinnedTool(join(app, 'Contents/MacOS/QP Tunnel')), false);
   assert.deepEqual(actual.optionsForFile('fixture'), { entitlements: '/fixture/builtin-entitlements.plist', hardenedRuntime: false, timestamp: 'none' });
   assert.equal(options.identity, 'Developer ID Application: Fixture-Team', 'do not mutate builder options');
   await assert.rejects(signMacAdHoc({ ...options, platform: 'mas' }, { sign: () => assert.fail('must not sign MAS') }), /generated macOS/);
@@ -156,6 +160,10 @@ test('smoke supports fixed Mac bundle paths, Windows packages and legacy overlay
     const manifest = { ...plan, kind: 'qp-tunnel-client-package', sourceMode: 'canonical-repository', runtimeMode: 'packaged', executableSha256: 'a'.repeat(64) };
     const result = smokeInvocation({ root, output, manifest, platform, arch: 'arm64', env: { PATH: 'path', QP_TUNNEL_SOURCE_ROOT: 'outside', NODE_OPTIONS: 'outside', ELECTRON_RUN_AS_NODE: '1' } });
     assert.equal(result.executable, join(root, plan.executable)); assert.equal(result.options.shell, false); assert.deepEqual(result.options.env, { PATH: 'path' });
+    const legacy = { ...manifest };
+    for (const key of ['productName', 'executable', 'applicationRoot', 'appDirectory']) legacy[key] = legacy[key].replaceAll('QP Tunnel', 'QP Tunnel Connect');
+    assert.equal(smokeInvocation({ root, output, manifest: legacy, platform, arch: 'arm64' }).executable, join(root, legacy.executable));
+    assert.throws(() => smokeInvocation({ root, output, manifest: { ...manifest, productName: 'Other Application' }, platform, arch: 'arm64' }), /Unexpected/);
     assert.throws(() => smokeInvocation({ root, output, manifest: { ...manifest, executable: '../outside' }, platform, arch: 'arm64' }), /Unexpected/);
     assert.throws(() => smokeInvocation({ root, output, manifest, platform, arch: 'x64' }), /Cross/);
   }

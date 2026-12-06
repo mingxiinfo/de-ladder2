@@ -51,6 +51,15 @@ test('fixed transport preserves safe revision errors and never relays arbitrary 
   await assert.rejects(response({ message: secrets.opsToken }), error => !error.message.includes(secrets.opsToken));
 });
 
+test('device credential management transport permits only the fixed schema and keeps the private destination pinned',async()=>{
+  const runtime={profile:example,secrets,pki:{caFile:'owned'}},body={schemaVersion:2,kind:'native-device'},calls=[];
+  const dependencies={read:async()=>Buffer.from('ca'),request(options,callback){const req=new EventEmitter();req.destroy=()=>{};req.end=payload=>{calls.push({options,body:JSON.parse(payload)});const response=new PassThrough();response.statusCode=200;callback(response);response.end('{}');};return req;}};
+  for(const method of ['POST','DELETE'])await nativeServicesRequest(runtime,{resource:'pairing',method,body},dependencies);
+  for(const call of calls){assert.equal(call.options.hostname,'127.0.0.1');assert.equal(call.options.path,'/admin-api/native/pairing');assert.equal(call.options.rejectUnauthorized,true);assert.deepEqual(call.body,body);}
+  for(const invalid of [{...body,password:'secret'},{...body,host:'evil'}, {schemaVersion:3,kind:'native-device'}])await assert.rejects(nativeServicesRequest(runtime,{resource:'pairing',method:'POST',body:invalid},dependencies),{status:400});
+  await assert.rejects(nativeServicesRequest(runtime,{resource:'pairing',method:'GET',body},dependencies),{status:400});assert.equal(calls.length,2);
+});
+
 async function fixture(t, { domesticResult, entryResult, localFailure, configFailure } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'native-admin-test-')), profile = structuredClone(example);
   profile.internal.dataDir = join(directory, 'runtime');
@@ -65,6 +74,7 @@ async function fixture(t, { domesticResult, entryResult, localFailure, configFai
     serviceOperations: { inspectInstalledWindowsService: async () => ({ installed: true, owned: true, state: 'Running', ready: true }) },
     adminOperations: { nativeAdminAccount, nativeAdminToken, requestServices: async (owned, options) => {
       assert.equal(owned, config); calls.service.push(structuredClone(options));
+      if(options.resource==='pairing')return {deviceCode:'123456789',origin:'https://example.invalid',deviceAccess:{active:false,ready:true,accessScope:'published-services'}};
       return options.method === 'PUT' ? { taskId: options.body.requestId, revision: 4 } : options.taskId ? { id: options.taskId, status: 'completed', events: [] } : serviceSnapshot();
     }, resetNativeAdminPassword: async (owned, input) => {
       assert.equal(owned, config); calls.reset.push({ ...input }); heldInputs.push(input);
@@ -78,8 +88,17 @@ async function fixture(t, { domesticResult, entryResult, localFailure, configFai
     inspectors: { local: async () => { throw new Error('No real inspection'); }, domestic: async () => { throw new Error('No real SSH'); } } });
   t.after(async () => { await app.close(); await rm(directory, { recursive: true, force: true }); });
   const call = (path, method = 'GET', body, headers = {}) => fetch(app.url + path, { method, headers: { Authorization: 'Bearer ' + app.token, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) });
-  return { app, call, calls, heldInputs, directory, config, profile };
+  return { app, call, calls, heldInputs, directory, config, profile, dependencies };
 }
+
+test('local device credential actions remain revision bound and translate only to fixed versioned management requests',async t=>{
+  const setup=await fixture(t),path='/api/runtime/pairing';
+  const status=await setup.call(path,'POST',{action:'device-status',expectedRevision:1});assert.equal(status.status,200);assert.deepEqual(await status.json(),{active:false,ready:true,accessScope:'published-services',origin:'https://example.invalid',deviceCode:'123456789'});
+  for(const action of ['device-rotate','device-revoke'])assert.equal((await setup.call(path,'POST',{action,expectedRevision:1})).status,200);
+  assert.deepEqual(setup.calls.service,[{resource:'pairing',method:'GET'},{resource:'pairing',method:'POST',body:{schemaVersion:2,kind:'native-device'}},{resource:'pairing',method:'DELETE',body:{schemaVersion:2,kind:'native-device'}}]);
+  assert.equal((await setup.call(path,'POST',{action:'device-rotate',expectedRevision:2})).status,409);
+  assert.equal((await setup.call(path,'POST',{action:'device-rotate',expectedRevision:1,password:'secret'})).status,400);assert.equal(setup.calls.service.length,3);assert.deepEqual(await setup.app.state.tasks(),[]);
+});
 
 test('local API exposes only actual account and admin URL; password reset clears transient input and persists no password', async t => {
   const setup = await fixture(t), response = await setup.call('/api/runtime/admin-account'); assert.equal(response.status, 200);
@@ -140,6 +159,19 @@ test('authenticated local services share the native revision protocol and reject
   assert.equal((await setup.call('/api/runtime/services', 'PUT', { expectedRevision: 3, requestId: 'service-test', services: [], url: 'https://evil.test' })).status, 400);
   assert.equal(setup.calls.service.length, 3); assert.deepEqual(setup.calls.service.map(item => item.method), ['GET', 'PUT', 'GET']);
   for (const path of ['/runtime-services/services.js', '/runtime-services/services.css']) { const asset = await fetch(setup.app.url + path); assert.equal(asset.status, 200); assert.doesNotMatch(await asset.text(), /fixture-ops-token/); }
+});
+
+test('service GET restores history after permission loss, while cached views never authorize service writes', async t => {
+  const setup = await fixture(t);
+  const live = await (await setup.call('/api/runtime/services')).json();
+  assert.equal(live.readState.source, 'live'); assert.equal(live.capabilities.readOnly, false);
+  setup.dependencies.operations.ownedRuntimeConfig = async () => { throw Object.assign(new Error(secrets.opsToken), { code: 'EPERM' }); };
+  const response = await setup.call('/api/runtime/services'); assert.equal(response.status, 200);
+  const history = await response.json(); assert.equal(history.readState.source, 'cache'); assert.equal(history.capabilities.readOnly, true);
+  assert.equal(history.revision, 3); assert.equal(history.gateway.phase, 'unknown');
+  assert.doesNotMatch(JSON.stringify(history), /fixture-ops-token|old-password/);
+  const write = await setup.call('/api/runtime/services', 'PUT', { expectedRevision: 3, requestId: 'cached-service-write', services: [] });
+  assert.ok(write.status >= 400); assert.equal(setup.calls.service.length, 1);
 });
 
 test('gateway upgrade is durable and idempotent, installs Domestic before Windows and never stores SSH credentials', { skip: process.platform !== 'win32' }, async t => {

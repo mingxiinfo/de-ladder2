@@ -475,7 +475,7 @@ async function screenshot(name) {
   assert.equal(await get(`document.querySelector('#local-services-root [name="domesticPort"]').value`),'3001');
   assert.equal(serviceWrites,1);
   await evaluate(`document.querySelector('#local-services-root [data-action="cancel"]').click()`);
-  serviceState=successfulServices;
+  serviceState={...successfulServices,revision:serviceState.revision+1,appliedRevision:serviceState.revision+1};
   await evaluate(`document.querySelector('#local-services-root [data-action="refresh"]').click()`);
   await until(()=>get(`document.querySelector('#local-services-root [data-role="task-failure"]').hidden`),'Previous failure remained after successful snapshot');
   checks.push('wildcard port conflicts show the reason, expand once and let users change only the Internal port without submitting or changing business services');
@@ -542,6 +542,112 @@ async function screenshot(name) {
   await evaluate(`document.getElementById('admin-token-panel').scrollIntoView({block:'start',behavior:'instant'});window.fixtureCopiedToken='';`);
   await screenshot('admin-token-cleared.png');
   checks.push('fixture-only token reveal copies manually, avoids storage/export and clears on collapse, hide, navigation, late response and expiry');
+  // A second isolated backend uses the real installation controller and durable
+  // records. All package/service/network operations remain explicit fixtures.
+  window.destroy(); await server.close();
+  const { BootstrapState } = await import(pathToFileURL(resolve(__dirname, '../src/state.mjs')));
+  const { createPlan } = await import(pathToFileURL(resolve(__dirname, '../src/plan.mjs')));
+  const packageState = join(output, 'package-state'), durable = new BootstrapState(packageState);
+  await durable.initialize();
+  const packageProfile = structuredClone(saved.profile); packageProfile.internal.dataDir = join(output, 'package-runtime');
+  await durable.saveProfile(packageProfile, 0);
+  const completedTask = { taskId:'33333333-3333-3333-3333-333333333333', requestId:'fixture-completed-installation', kind:'installation', scope:'install',
+    profileDigest:createPlan(packageProfile).profileDigest, status:'completed', createdAt:new Date().toISOString(), finishedAt:new Date().toISOString(),
+    progress:{stages:['检查本机','连接公网服务器','准备本机服务','部署站点网络','启动后台服务'].map((title,index)=>({id:String(index),title,status:'completed'}))} };
+  await durable.writeTask(completedTask);
+  let packageReady = false, forbiddenOperations = 0;
+  let accessHealth = {status:'healthy',code:'SITE_ACCESS_OK',checkedAt:new Date().toISOString(),checking:false,stale:false};
+  const forbidden = async () => { forbiddenOperations++; throw new Error('Network and installation are forbidden in the UI fixture'); };
+  const packageConfig = {profile:packageProfile,serviceInstall:{schemaVersion:1}};
+  const startPackage = async () => {
+    const instance = await startBootstrapServer({stateDir:packageState,port:0,developmentMode:'bundle',
+      runtimeBundle:{coreDir:join(output,'fixed-core'),postgresDir:join(output,'fixed-postgres'),packageRoot:join(output,'fixed-package'),manifestFile:join(output,'fixed-package/package-manifest.json'),packageManifestDigest:'a'.repeat(64)},
+      runtimeDependencies:{verifyBundle:async()=>true,verifyNetworkBundle:async()=>true,
+        operations:{ownedRuntimeConfig:async()=>packageConfig,readStatus:async()=>({state:packageReady?'ready':'stopped'}),prepareRuntime:forbidden,startRuntime:forbidden,requestRuntimeStop:forbidden},
+        serviceOperations:{inspectInstalledWindowsService:async()=>({installed:packageReady,owned:true,state:packageReady?'Running':'NotInstalled',ready:packageReady}),installWindowsService:forbidden,controlWindowsService:forbidden}},
+      inspectors:{local:forbidden,domestic:forbidden}});
+    const snapshot = instance.runtime.snapshot.bind(instance.runtime);
+    instance.runtime.snapshot = async (...args) => { const value=await snapshot(...args); if(packageReady)value.network.status={...value.network.status,phase:'completed',health:{...accessHealth}};return value; };
+    return instance;
+  };
+  server = await startPackage(); await openWindow(); await click('back-install');
+  assert.equal(await get(`document.querySelectorAll('#install-stages [data-status="completed"]').length`),5);
+  await click('edit-button'); await edit('domestic.ssh.host','203.0.113.85');
+  assert.equal(await get(`document.querySelectorAll('#install-stages [data-status="completed"]').length`),0);
+  assert.equal(await get(`document.getElementById('install-progress').value`),0);
+  assert.equal(await get(`document.querySelector('[data-step="1"]').disabled`),true);
+  assert.equal(await get(`document.querySelector('[data-step="2"]').disabled`),true);
+  assert.match(await get(`document.getElementById('install-detail').textContent`),/配置已修改/);
+  await until(async()=>(await checkpoint()).draft?.domestic.ssh.host==='203.0.113.85','Edited IP checkpoint not persisted');
+  await evaluate(`document.querySelector('[data-view="advanced"]').click()`);await click('continue-button');
+  await until(async()=>(await server.state.profile()).profile.domestic.ssh.host==='203.0.113.85','Edited IP not saved');
+  await until(()=>get(`document.getElementById('draft-status').textContent==='配置已保存'`),'Changed profile save not acknowledged');
+  await click('back-install');
+  assert.equal(await get(`document.querySelectorAll('#install-stages [data-status="completed"]').length`),0);
+  assert.equal(await get(`document.getElementById('install-status-icon').dataset.state`),'ready');
+  assert.equal((await server.state.task(completedTask.taskId)).status,'completed');
+  await evaluate(`document.getElementById('install-heading').scrollIntoView({block:'start',behavior:'instant'})`);await screenshot('changed-ip-installation.png');
+  checks.push('editing an IP immediately clears old installation checkmarks; saving keeps the prior task only as history');
+
+  window.destroy();await server.close();
+  const changedProfile=await durable.profile();await durable.saveProfile(packageProfile,changedProfile.revision);
+  const restoredProfile=await durable.profile(), checkpointBefore=await durable.setup();
+  const staleDraft=structuredClone(packageProfile);staleDraft.internal.ports.dns=15399;
+  await durable.saveSetup({expectedRevision:checkpointBefore.revision,expectedProfileRevision:restoredProfile.revision,step:1,view:'setup',auth:'password',adminAccount:'admin',draft:staleDraft});
+  await durable.saveRuntimeReference({schemaVersion:1,configFile:join(packageProfile.internal.dataDir,'runtime.json'),deploymentId:packageProfile.deploymentId,
+    profileDigest:createPlan(packageProfile).profileDigest,profileRevision:restoredProfile.revision});
+  packageReady=true;server=await startPackage();await openWindow();
+  assert.equal(await get(`document.getElementById('service-status').textContent`),'常驻运行中');
+  assert.equal(await get(`document.querySelector('[name="domestic.ssh.host"]').disabled`),true);
+  await click('back-install');
+  assert.equal(await get(`document.querySelectorAll('#install-stages [data-status="completed"]').length`),0);
+  assert.equal(await get(`document.getElementById('install-button').disabled`),true);
+  assert.equal(await get(`document.querySelector('[data-step="2"]').disabled`),true);
+  assert.match(await get(`document.getElementById('install-error').textContent`),/重新查看配置/);
+  await evaluate(`document.getElementById('install-heading').scrollIntoView({block:'start',behavior:'instant'})`);await screenshot('installed-draft-blocked.png');
+  await click('restart-setup');await until(async()=>(await checkpoint()).draft===null,'Locked draft was not cleared by reviewing saved configuration');
+  window.destroy();await server.close();server=await startPackage();await openWindow();await click('review-installation');
+  assert.equal(await get(`document.querySelector('[name="domestic.ssh.host"]').disabled`),true);
+  assert.equal(await get(`document.querySelectorAll('#install-stages [data-status="completed"]').length`),5);
+  assert.equal(await get(`document.getElementById('install-status-icon').dataset.state`),'complete');
+  assert.deepEqual(await durable.profile(),restoredProfile);
+  checks.push('packaged service records survive backend restart; a hidden draft blocks old checks until explicit saved-configuration review, without unlocking the deployment');
+
+  await evaluate(`document.querySelector('[data-view="overview"]').click()`);
+  assert.equal(await get(`document.getElementById('network-status').dataset.ready`),'true');
+  assert.match(await get(`document.getElementById('connection-checked-at').textContent`),/最近检查/);
+  assert.doesNotMatch(await get(`document.body.innerText`),/WireGuard|OpenVPN/);
+  await screenshot('health-recent-main.png');
+  accessHealth={...accessHealth,checkedAt:new Date(Date.now()-120000).toISOString(),checking:true,stale:true};
+  await until(()=>get(`document.getElementById('network-status').dataset.ready==='false' && document.getElementById('connection-checked-at').textContent.includes('结果已过期')`),'Stale health still displayed as a current green result');
+  assert.equal(await get(`document.getElementById('network-status').dataset.health`),'unknown');
+  assert.equal(await get(`document.getElementById('network-status').textContent`),'待确认');
+  assert.doesNotMatch(await get(`document.getElementById('connection-readiness').textContent`),/正在检查/);
+  await screenshot('health-stale-main.png');
+  assert.equal(forbiddenOperations,0);
+  checks.push('main screen shows the latest connection check time and no implementation protocol names; stale results never remain green or spin indefinitely');
+  window.destroy();await server.close();packageReady=false;delete packageConfig.serviceInstall;
+  await durable.writeTask({...completedTask,taskId:'44444444-4444-4444-4444-444444444444',requestId:'fixture-interrupted-network',
+    status:'blocked',createdAt:new Date(Date.now()+1000).toISOString(),progress:{stages:[{id:'network',title:'部署站点网络',status:'failed'}]}});
+  const retrySetup=await durable.setup();
+  await durable.saveSetup({expectedRevision:retrySetup.revision,expectedProfileRevision:restoredProfile.revision,step:0,view:'setup',auth:'password',adminAccount:'admin',rememberSshPassword:false,draft:null});
+  server=await startPackage();await openWindow();
+  assert.equal(await get(`document.querySelector('[name="domestic.ssh.host"]').disabled`),true);
+  assert.equal(await get(`document.querySelector('[name="domestic.ssh.port"]').disabled`),true);
+  assert.equal(await get(`document.querySelector('[name="domestic.ssh.identityFile"]').disabled`),true);
+  assert.equal(await get(`document.getElementById('ssh-password-field').hidden`),false);
+  assert.equal(await get(`document.getElementById('ssh-password').disabled`),false);
+  assert.equal(await get(`document.getElementById('ssh-auth').disabled`),false);
+  assert.equal(await get(`document.querySelector('#ssh-auth option[value="key"]').disabled`),true);
+  await evaluate(`{const auth=document.getElementById('ssh-auth');auth.value='agent';auth.dispatchEvent(new Event('change',{bubbles:true}));}`);
+  await until(async()=>(await checkpoint()).auth==='agent','Retry SSH identity selection did not persist');
+  await evaluate(`{const auth=document.getElementById('ssh-auth');auth.value='password';auth.dispatchEvent(new Event('change',{bubbles:true}));document.getElementById('ssh-password').value='fixture-retry-password-only';}`);
+  await until(async()=>(await checkpoint()).auth==='password','Retry password selection did not persist');
+  assert.equal((await checkpoint()).draft,null);assert.deepEqual(await durable.profile(),restoredProfile);
+  assert.doesNotMatch(await readFile(join(packageState,'setup.json'),'utf8'),/fixture-retry-password-only/);
+  await evaluate(`document.getElementById('ssh-password').value='';document.getElementById('setup-heading').scrollIntoView({block:'start',behavior:'instant'})`);
+  await screenshot('prepared-retry-credentials.png');assert.equal(forbiddenOperations,0);
+  checks.push('a prepared deployment with an interrupted network step accepts fresh temporary SSH credentials while IP, port and key paths stay locked; no password enters the draft');
   await writeFile(join(output, 'result.json'), JSON.stringify({ passed: true, checks }, null, 2) + '\n');
   console.log(JSON.stringify({ passed: true, checks: checks.length, output }));
 })().catch(async error => { await writeFile(join(output, 'result.json'), JSON.stringify({ passed:false, checks, error:error.stack }, null, 2)).catch(() => {}); console.error(error.stack); process.exitCode=1; }).finally(async () => { if (window && !window.isDestroyed()) window.destroy(); if (server) await server.close(); app.exit(process.exitCode || 0); });

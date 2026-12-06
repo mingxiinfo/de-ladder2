@@ -123,6 +123,7 @@ export function installNativeH2iPolicy({PostgresStore,LauncherNetworkController,
       ||(input.leaseProfile&&input.leaseProfile!=='employee'))throw forbidden('Native H2I requires an explicitly authorized employee account');
     const [user,access]=await Promise.all([store.getUserCenterUser(input.userId),store.getLauncherProductUserAccess(productId,input.userId)]);
     if(user?.status!=='active'||access?.blocked!==false||access.productId!==productId||access.userId!==input.userId)throw forbidden('This account has no explicit native H2I membership');
+    if(user.nativeDevice&&(user.nativeDevice.deploymentId!==profile.deploymentId||!(Date.parse(user.nativeDevice.accessExpiresAt)>Date.now())))throw forbidden('Device access session has expired');
   }
   prototype.bootstrapUserCenter=async function nativeH2iBootstrap() {
     const result=await original.bootstrapUserCenter.call(this);

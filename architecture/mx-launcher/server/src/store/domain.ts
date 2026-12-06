@@ -361,6 +361,7 @@ export function createUserCenterUser(
   credential: UserCenterUserCredentialSummary | null = null,
   now = new Date().toISOString()
 ): UserCenterUser {
+  if (previous?.nativeDevice) throw new Error('Device access principals are managed through device password controls');
   const account = userAccountForInput(input, previous);
   const userId = input.userId?.trim() || previous?.userId || `usr_${safeIdPart(account).toLowerCase()}`;
   const email = nullableTrimmed(input.email) ?? previous?.email ?? (account.includes('@') ? account : null);
@@ -433,6 +434,7 @@ export function emptyUserAppAccess(): UserCenterAppAccess {
 export function userCenterUserIdentity(user: UserCenterUser): UserCenterUserIdentity {
   const appAccess = user.appAccess ?? emptyUserAppAccess();
   return {
+    ...(user.nativeDevice ? { nativeDevice: user.nativeDevice } : {}),
     userId: user.userId,
     account: user.account,
     displayName: user.displayName,
@@ -458,7 +460,9 @@ export class UserAppAccessDeniedError extends Error {
 
 /** Explicit user bans override public access, additional grants and admin bypass. */
 export function userAppAccessDenied(user: UserCenterUserIdentity | null | undefined, appId: string): boolean {
-  return Boolean(user?.appAccess?.deniedAppIds?.includes(normalizeOptionalAppId(appId) ?? ''));
+  return Boolean(user?.nativeDevice && (user.status !== 'active' || appId !== 'mx-h2i'
+    || !(Date.parse(user.nativeDevice.accessExpiresAt) > Date.now())))
+    || Boolean(user?.appAccess?.deniedAppIds?.includes(normalizeOptionalAppId(appId) ?? ''));
 }
 
 export function assertUserAppAccess(user: UserCenterUserIdentity | null | undefined, appId: string): void {
@@ -1116,8 +1120,8 @@ export function createUserPrincipalFromRecord(user: UserCenterUser, roles: UserC
     userId: user.userId,
     anonymousPrincipalId: null,
     serviceAccountId: null,
-    roles: user.roleIds,
-    scopes: roleScopes(user.roleIds, roles)
+    roles: user.nativeDevice ? ['qp-native-device'] : user.roleIds,
+    scopes: user.nativeDevice ? ['auth.read'] : roleScopes(user.roleIds, roles)
   };
 }
 
@@ -1173,6 +1177,11 @@ export function introspectUserCenterToken(
   }
   if (!principal) {
     return inactiveToken(record.issuer, audience, 'token subject is not active');
+  }
+  if ((user?.nativeDevice || record.authProvider === 'native-device') && (!user?.nativeDevice
+    || record.authProvider !== 'native-device' || record.appId !== 'mx-h2i' || record.audience !== 'mx-sdk'
+    || record.scopes.length !== 1 || record.scopes[0] !== 'auth.read')) {
+    return inactiveToken(record.issuer, audience, 'invalid native device token scope');
   }
   if (record.subjectKind === 'user' && record.appId && userAppAccessDenied(user, record.appId)) {
     return inactiveToken(record.issuer, audience, 'app_access_denied');

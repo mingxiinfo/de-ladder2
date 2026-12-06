@@ -2,7 +2,15 @@
 
 de-llaaddddeerr 的第二层：Launcher v2、可选部署形态、多机运行平台与知识库。最新 main/prod 分批集成、统一 Core 来源和构建入口在 `docs/47`；`docs/46` 是已采纳选定建议的历史审计。内置网关、服务映射、账号恢复与 Mac 开发入口在 `docs/45`；公网入口排障在 `docs/44`，Windows 服务探针耗时、进度与授权程序在 `docs/43`，管理员本机预检与安装重试在 `docs/42`，安装日志、诊断导出及公网故障在 `docs/41`，QP Tunnel 改名、Windows 提权和密码保存在 `docs/40`，向导恢复与幂等性在 `docs/39`，产品入口在 `docs/38`，开发与 DNS 端口在 `docs/37`，安装协议在 `docs/36`，原生服务边界在 `docs/35`，执行计划在 `docs/33`，不需要用户重新描述。
 
-## 当前第一优先级（2026-12-04）
+## 当前第一优先级（2026-12-05）
+
+- QP Tunnel v1.0 定位为内网穿透工具（[docs/64](docs/64.qp-tunnel-port-topology.md)）：连接设备默认首项，内网穿透二级菜单包含部署公网入口、本机设备、发布服务和拓扑；显式展示公网端口、同协议占用与用户选择的建议。拓扑区分公网访问方向和 Internal SSH 推送方向，历史配置不冒充在线。当前仍为 1D1I，多 Internal 注册、Domestic 全局端口原子预留、授权服务目录及路由/ACL 只是下一步设计；不能仅改默认端口就宣称支持互访。全仓离线检查、648 文件源码守卫、导航/端口规划/拓扑定向及隔离 Electron 验证通过；桌面与窄屏截图已检查，未打包或部署现场。
+
+- 服务列表与 Demo 自动发布（[docs/63](docs/63.service-history-and-demo-publication.md)）：进入发布服务自动读取部署绑定的展示快照，历史记录只读且不报告在线，实时授权后可编辑。Demo 一次点击按需授权、启动及发布，端口冲突才打开设置；专属规则 ID 不按名称接管业务。端口切换保留旧监听直到新映射确认；未知结果保留 journal，同请求恢复经 manager 锁内核验防旧整表重放。停止/退出先撤自身映射；失败保留后台与锁供重试。完整 manage.sh check 通过（644 源码、全仓 Node、7 Kustomize、01–63 文档），真实 Electron Demo 5 组、既有产品隐私 10 组与模态窗布局/焦点隔离验证通过；未打包、未触发现场 UAC、未改 Windows/Domestic。
+
+- 安装记录与展示优化（接续 docs/62 第 8–9 节）：界面去掉底层连接协议名称；即时/持久化草稿改 IP 或端口后，不显示旧安装勾选，后端也拒绝旧目标安装请求。已准备身份或后台接管配置只读；“重新查看配置”返回已保存配置并保留服务，不是 Domestic 迁移/清理，也不自动恢复历史 saved/runtime 不一致。入口检查 30 秒缓存，保留最近结果/时间，过期不绿，整轮 7 秒上限，慢 SCM 后重新判断证据新鲜度。Demo 按后续要求精简为标题、分节青鬃奔马和浏览器访问域名/IP及端口，可暂停/减少动态；实例诊断保留 healthz。地址使用固定 CSP 哈希脚本读 hostname/port，不反射 Host 或查询信息。源码定向与 Electron 隔离验证已通过，完整检查结果见62；未重新打包或现场部署。
+
+- 统一窗口与设备密码访问（[docs/62](docs/62.qp-tunnel-unified-device-access.md)，本轮实现与隔离验证完成）：同一主窗口四导航“本机设备/连接设备/发布服务/设置”；9 位设备码 + 12 位数字设备密码，手动开启/更换/关闭，明文仅生成时显示，隐藏/离页不换密。Core 每次认证创建最长 8 小时非管理员受限主体与 token，客户端 token 仅内存；每部署 20 次/5 分钟持久限速，SSH 策略检查前先限速。换密/关闭同事务撤销旧 users/token/lease，再等待 peer 收敛，pending 如实显示并可重试。Domestic renderer 3 只放已应用启用服务的 internalPort/protocol 和 DNS，拒绝其他 Internal 端口及客户端互访；认证必须实时验证 serviceAccess:published-services + 当前 Domestic revision/generation，public/h2i 不是逐账号逐服务 ACL。1D1I 多 visitor，不是任意互联；互联不需以堡垒为前置，但 registry/routes/ACL 仍待实现。没有全球数字码发现，IP/私有 CA 首次先导入可信资料；轻量 connect:dev 不自动安装/启动 PG/Core/Identity。最终 manage.sh check 通过（632 源码文件、全仓 Node 回归、7 Kustomize、01–62 文档）；20 项 Core 定向和真实隔离 PostgreSQL 四种并发顺序/Nest HTTP、三组 Electron 入口验证通过。换密后等待 peer 的整体 12 秒上限已补，超时返回新密码与 pending。iptables 替身测试不是实机，没有重新打包。本轮未部署，现役仍是60的renderer2，Mac手动验收未进行。下方54/56的旧8位资料码、账号主路径和双窗口摘要保留为历史，以62接续。
 
 - Git 跨系统开发同步（docs/61）：用户通过 Windows 提交/Mac 拉取源码，不能要求其运行仅存在于 dist 源码验收 ZIP 的 verify-kit.mjs。新增根命令 connect:prepare 顺序调用 setup:desktop 与 connect:setup；首次/依赖变化准备，日常 pull 后 connect:dev 自动编译并准备本机架构资源。dist/.state/node_modules 保持忽略，身份和凭据不跨机器同步；当前1118468已包含上一轮修复，本轮别名和文档尚需用户提交推送。未改网络执行器或现场部署。
 

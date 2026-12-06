@@ -16,12 +16,14 @@ import { collectDiagnostics } from './diagnostics.mjs';
 import { hostname } from 'node:os';
 import { checkDomain } from './domain-guidance.mjs';
 import { createDemoService } from '../../launcher-runtime/src/demo-service.mjs';
+import { createDemoPublication } from './demo-publication.mjs';
 import { extensionCatalog } from '../../launcher-runtime/src/extension-manifest.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/product-features.js', ['product-features.js', 'text/javascript; charset=utf-8']],
+  ['/topology.js', ['topology.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/assets/qpjoy-mark.svg', ['assets/qpjoy-mark.svg', 'image/svg+xml']]
 ]);
@@ -128,6 +130,7 @@ export async function startBootstrapServer({ stateDir, port = 18089,
   const sshAccess = new SshAccess(state, runtime, sshDependencies);
   const sshCredentials = new SshCredentials(stateDir, credentialDependencies);
   const demo = createDemoService();
+  const demoPublication = await createDemoPublication({ demo, runtime, directory: stateDir, getProfile: () => state.profile() });
   let origin, instance, shuttingDown = false;
   // This proves a live endpoint matches its local descriptor; it never authorizes API access.
   const probeKey = randomBytes(32).toString('hex');
@@ -219,9 +222,9 @@ export async function startBootstrapServer({ stateDir, port = 18089,
         const installState = await installation.snapshot(saved, runtimeState);
         return json(response, 200, { ...saved, setup: await state.setup(), sshCredential: await sshCredentials.status(saved.profile), elevation: runtime.elevationStatus?.() ?? { available: false, elevated: false, requesting: false }, capabilities: { ...capabilities, installation: installState.capabilities.available, sshPassword: true, sshHostKey: true, siteOpenvpn: runtimeState.capabilities.siteOpenvpn }, runtime: runtimeState,
           installation: installState, tasks: (await state.tasks()).slice(0, 50), taskError: tasks.taskError || installation.taskError,
-          platform: process.platform, architecture: process.arch, device: { name: hostname(), id: saved.profile?.internal.id ?? null }, demo: demo.status(), instance });
+          platform: process.platform, architecture: process.arch, device: { name: hostname(), id: saved.profile?.internal.id ?? null }, demo: demoPublication.status(), instance });
       }
-      if (request.method === 'GET' && url.pathname === '/api/demo') return json(response, 200, demo.status());
+      if (request.method === 'GET' && url.pathname === '/api/demo') return json(response, 200, demoPublication.status());
       if (request.method === 'GET' && url.pathname === '/api/extensions') return json(response, 200, { extensions: extensionCatalog(), installationAvailable: false });
       if (request.method === 'GET' && url.pathname === '/api/runtime/client-profile') {
         return json(response, 200, await runtime.clientProfile());
@@ -254,7 +257,15 @@ export async function startBootstrapServer({ stateDir, port = 18089,
           const action = url.pathname.split('/').at(-1);
           if (url.search || Object.keys(body).some(key => key !== 'port') || action === 'stop' && Object.keys(body).length
               || action === 'restart' && !Object.hasOwn(body, 'port')) throw new HttpError(400, 'Demo 参数无效。');
-          return json(response, 200, await mutate(() => demo[action](body)));
+          return json(response, 200, await mutate(async () => {
+            await idleSettings();
+            return demoPublication[action === 'start' ? 'startLocal' : action](body);
+          }));
+        }
+        if (request.method === 'POST' && url.pathname === '/api/demo/publish') {
+          if (url.search || Object.keys(body).some(key => !['expectedRevision', 'service'].includes(key))
+              || !Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 0 || !body.service || typeof body.service !== 'object' || Array.isArray(body.service)) throw new HttpError(400, 'Demo 发布参数无效。');
+          return json(response, 200, await mutate(async () => { await idleSettings(); return demoPublication.publish(body); }));
         }
         if (request.method === 'POST' && url.pathname === '/api/runtime/pairing') {
           if (url.search) throw new HttpError(400, '配对接口不接受连接参数。');
@@ -394,19 +405,21 @@ export async function startBootstrapServer({ stateDir, port = 18089,
     await unlock(); throw error;
   }
   let closing;
-  return { server, url: origin, token, state, tasks, runtime, installation, instance,
+  return { server, url: origin, token, state, tasks, runtime, installation, demo: demoPublication, instance,
     async close() {
       closing ??= (async () => {
         shuttingDown = true;
-        installation.beginClose(); runtime.beginClose();
-        const closed = new Promise((resolve, reject) => { server.close(error => error ? reject(error) : resolve()); server.closeIdleConnections(); });
         // A disconnected HTTP client can leave a profile write or task submission running.
         await Promise.allSettled([...requests]);
+        try { await demoPublication.close(); }
+        catch (error) { shuttingDown = false; closing = null; throw error; }
+        installation.beginClose(); runtime.beginClose();
+        const closed = new Promise((resolve, reject) => { server.close(error => error ? reject(error) : resolve()); server.closeIdleConnections(); });
         // Browsers may preconnect without sending HTTP. Drain accepted responses first,
         // then close these otherwise unbounded sockets before releasing the state lock.
         server.closeAllConnections();
         await closed;
-        try { await demo.stop(); await installation.settled(); await tasks.settled(); await runtime.close(); }
+        try { await installation.settled(); await tasks.settled(); await runtime.close(); }
         finally { try { await sshCredentials.close(); await state.settled(); await removeInstance(stateDir, instance.instanceId); } finally { await unlock(); } }
       })();
       return closing;

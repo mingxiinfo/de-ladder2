@@ -81,7 +81,7 @@ test('loopback API requires token and rejects foreign origins/Host, while UI has
   const page = await fetch(app.url);
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
-  assert.match(await page.text(), /QP Tunnel · Internal/);
+  assert.match(await page.text(), /<title>QP Tunnel · 本设备<\/title>/);
   assert.equal((await fetch(`${app.url}/api/state`)).status, 401);
   assert.equal((await call('/api/state', 'GET', null, { Origin: 'https://example.org' })).status, 403);
   // A browser DNS-rebinding request would carry its foreign Host header.

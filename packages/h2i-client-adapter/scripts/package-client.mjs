@@ -9,7 +9,7 @@ import { prepareMacClientResources, verifyMacClientResources } from './mac-resou
 import { clientRepository, clientPackages, clientHash, plainClientFile, verifyClientArtifacts } from '../src/client-artifacts.mjs';
 
 const here = fileURLToPath(import.meta.url), adapter = 'packages/h2i-client-adapter';
-const productName = 'QP Tunnel Connect';
+const productName = 'QP Tunnel';
 const slash = value => value.split(sep).join('/');
 const same = (a, b) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 const failure = message => Object.assign(new Error(message), { code: 'CLIENT_PACKAGE_INVALID' });
@@ -227,7 +227,7 @@ export function clientBuilderConfiguration({ plan, stageRoot, outputRoot, electr
     electronDist: electron.dist, electronVersion: electron.version, npmRebuild: false, nodeGypRebuild: false, buildDependenciesFromSource: false,
     files: ['package.json', 'src/**/*', 'electron/**/*', 'ui/**/*', 'node_modules/**/*'],
     extraResources: plan.platform === 'darwin' ? [{ from: networkResources.directory, to: networkResources.target }] : [], extraFiles: [],
-    publish: null, forceCodeSigning: false, artifactName: 'QP-Tunnel-Connect-${version}-${os}-${arch}.${ext}',
+    publish: null, forceCodeSigning: false, artifactName: 'QP-Tunnel-${version}-${os}-${arch}.${ext}',
     mac: { target: plan.platform === 'darwin' ? plan.targets.map(target => ({ target, arch: [plan.arch] })) : ['dir'], identity: '-', notarize: false,
       sign: options => signMacAdHoc(options), timestamp: 'none',
       hardenedRuntime: false, category: 'public.app-category.utilities', icon: join(stageRoot, 'app/ui/assets/qpjoy-icon.png') },

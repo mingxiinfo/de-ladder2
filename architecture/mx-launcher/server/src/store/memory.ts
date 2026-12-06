@@ -1,3 +1,4 @@
+import { changeNativeDeviceAccess, type NativeDeviceAccessInput, type NativeDeviceAccessResult, type NativeDeviceCredential } from './native-device.js';
 import { defaultMinCaveWorkspace, changeMinCaveWorkspace, mincaveMemberAppGrant, type MinCaveWorkspace, type MinCaveWorkspaceChange } from '../lib/mincave-workspace.js';
 import { mincaveDeviceKey, mergeMinCaveDevices, observeMinCaveDevice, type MinCaveDevice, type MinCaveDeviceInput } from '../lib/mincave-devices.js';
 import { admitMinCave, changeMinCaveMember, assertMinCaveTransition, type MinCaveMember, type MinCaveAdmission, type MinCaveMemberChange } from '../lib/mincave-access.js';
@@ -373,6 +374,21 @@ function configuredLegacyServiceAccountSecrets(): Array<[string, string]> {
 }
 
 export class MemoryStore implements PlatformStore {
+  private readonly nativeDeviceCredentials = new Map<string, NativeDeviceCredential>();
+  nativeDeviceAccess(input: NativeDeviceAccessInput): NativeDeviceAccessResult {
+    const { result, writes } = changeNativeDeviceAccess(this.config, input, {
+      credential: this.nativeDeviceCredentials.get(input.deploymentId) ?? null, users: [...this.users.values()],
+      tokens: [...this.tokens.values()], leases: [...this.launcherNetworkLeases.values()], accesses: [...this.launcherProductUserAccess.values()]
+    });
+    for (const { kind, id, value } of writes) {
+      if (kind === 'native-device-access') this.nativeDeviceCredentials.set(id, value as NativeDeviceCredential);
+      else if (kind === 'iam-user') this.users.set(id, value as UserCenterUser);
+      else if (kind === 'iam-token') this.tokens.set(id, value as UserCenterTokenRecord);
+      else if (kind === 'launcher-network-lease') this.launcherNetworkLeases.set(id, value as LauncherNetworkLease);
+      else this.launcherProductUserAccess.set(id, value as LauncherProductUserAccess);
+    }
+    return result;
+  }
   private readonly sites = new Map<string, SiteHeartbeat>();
   private readonly enrollments = new Map<string, AnonymousEnrollment>();
   private readonly snapshots = new Map<string, ConfigSnapshot>();
@@ -1889,6 +1905,8 @@ export class MemoryStore implements PlatformStore {
   }
 
   issueUserCenterToken(input: IssueTokenInput): UserCenterIssuedToken {
+    if (input.subjectKind === 'user' && this.users.get(input.subjectId)?.nativeDevice)
+      throw new Error('Device tokens require device password verification');
     const credential = input.subjectKind === 'service-account'
       ? this.serviceAccountCredentials.get(input.subjectId) ?? null
       : null;
@@ -1980,7 +1998,7 @@ export class MemoryStore implements PlatformStore {
     const token = input.token?.trim() ?? '';
     const record = token ? this.tokens.get(hashToken(token)) ?? null : null;
     const principal = record ? this.principalForSubject(record.subjectKind, record.subjectId) : null;
-    const user = record?.subjectKind === 'user' && record.appId
+    const user = record?.subjectKind === 'user'
       ? this.getUserCenterUserIdentity(record.subjectId) : null;
     const result = introspectUserCenterToken(this.config, input, record, principal, user)
       ?? introspectShadowToken(this.config, input);

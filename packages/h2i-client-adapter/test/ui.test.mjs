@@ -11,7 +11,7 @@ function snapshot(id='first',{logged=true,connected=false}={}){
   return {profile:{origin:`https://${id}.invalid`,deploymentId:id,dns:{matchDomains:['test.internal'],server:'10.203.0.1'}},networkAvailable:true,
     client:{authenticated:logged,userId:logged?'user-1':null,access:logged?{applications:[{id:'wiki',name:`${id} Wiki`,url:'https://wiki.internal'}]}:null,network:connected?{connected:true,checkedAt:new Date().toISOString()}:null,leasePending:connected,busy:false}};
 }
-function setup(api){
+function setup(api,workspace){
   class Element{
     constructor(tag){this.tagName=tag;this.children=[];this.hidden=false;this.disabled=false;this.value='';this.content='';this.dataset={};this.attributes={};const classes=new Set();this.classList={toggle(name,enabled){if(enabled)classes.add(name);else classes.delete(name);},remove(name){classes.delete(name);},contains:name=>classes.has(name)};}
     setAttribute(name,value){this.attributes[name]=value;}
@@ -22,10 +22,38 @@ function setup(api){
   }
   const elements=new Map([...html.matchAll(/<([a-z]+)[^>]*\bid="([^"]+)"[^>]*>/g)].map(([,tag,id])=>[id,new Element(tag)]));
   let poll;const descendants=element=>[element,...element.children.flatMap(descendants)];
-  const document={getElementById:id=>elements.get(id),createElement:tag=>new Element(tag),querySelectorAll:()=>[...elements.values()].flatMap(descendants).filter(element=>element.tagName==='button')};
-  vm.runInNewContext(source,{window:{nativeH2i:api},document,URL,setInterval(callback){poll=callback;}},{filename:'ui/app.js'});
+  const document={documentElement:{dataset:{}},getElementById:id=>elements.get(id),createElement:tag=>new Element(tag),querySelectorAll:()=>[...elements.values()].flatMap(descendants).filter(element=>element.tagName==='button')};
+  vm.runInNewContext(source,{window:{nativeH2i:api,qpWorkspace:workspace},document,URL,setInterval(callback){poll=callback;}},{filename:'ui/app.js'});
   return {$:id=>elements.get(id),poll:()=>poll(),buttons:()=>document.querySelectorAll('button')};
 }
+
+test('explicit device form verifies the password before requesting the existing connection authorization, and cancellation stays unconnected',async()=>{
+  let current=snapshot('device',{logged:false});current.profile.deviceCode='123456789';let submitted,connects=0;
+  const pending=deferred(),ui=setup({state:async()=>current,pairDevice:async(...args)=>{submitted=args;await pending.promise;current=snapshot('device');current.client.authKind='device';return current;},connect:async()=>{connects++;return current;}});
+  await flush();assert.equal(ui.$('pair-origin').value,current.profile.origin);assert.equal(ui.$('pair-code').value,'123456789');assert.equal(ui.$('pair-panel').hidden,false);
+  ui.$('pair-password').value='123456789012';ui.$('pair').onsubmit({preventDefault(){}});await flush();
+  assert.deepEqual(submitted,['https://device.invalid','123456789','123456789012']);assert.equal(ui.$('pair-password').value,'');assert.equal(ui.$('pair-button').disabled,true);
+  assert.equal(connects,0);
+  pending.resolve();await flush();await flush();
+  assert.equal(connects,1);assert.equal(ui.$('status').textContent,'已授权 · 未连接');assert.equal(ui.$('status').classList.contains('ready'),false);
+  assert.equal(ui.$('connection-step-network').attributes['aria-current'],'step');assert.equal(ui.$('connection-step-services').attributes['aria-current'],'false');
+  assert.equal(ui.$('devices').hidden,true);assert.equal(ui.$('login-panel').hidden,true);assert.equal(ui.$('connect').disabled,false);assert.match(ui.$('notice').textContent,/设备授权已验证.*连接尚未建立/);assert.equal(ui.$('connect').textContent,'连接服务');
+  assert.match(html,/<details id="login-panel"/);assert.match(html,/id="pair-password"[^>]*pattern="\[0-9\]\{12\}"/);
+});
+
+test('a connection failure after device verification retains its authenticated state and the actionable error',async()=>{
+  let current=snapshot('device',{logged:false}),connects=0;
+  const ui=setup({state:async()=>current,pairDevice:async()=>{current=snapshot('device');current.client.authKind='device';return current;},connect:async()=>{connects++;throw new Error('系统授权未完成，请重试。');}});
+  await flush();ui.$('pair-password').value='123456789012';ui.$('pair').onsubmit({preventDefault(){}});await flush();await flush();
+  assert.equal(connects,1);assert.equal(ui.$('status').textContent,'已授权 · 未连接');assert.equal(ui.$('connect').disabled,false);assert.equal(ui.$('pair-password').value,'');assert.match(ui.$('notice').textContent,/系统授权未完成/);
+});
+
+test('workspace deactivation clears both passwords without forgetting the device or public entry',async()=>{
+  let deactivate;const current=snapshot('device',{logged:false});current.profile.deviceCode='123456789';
+  const ui=setup({state:async()=>current},{embedded:true,onDeactivate:callback=>{deactivate=callback;}});
+  await flush();ui.$('password').value='account-secret';ui.$('pair-password').value='123456789012';deactivate();
+  assert.equal(ui.$('password').value,'');assert.equal(ui.$('pair-password').value,'');assert.equal(ui.$('pair-code').value,'123456789');assert.equal(ui.$('pair-origin').value,current.profile.origin);
+});
 
 test('initial state failure has a usable retry and does not leave enabled setup buttons or an endless spinner',async()=>{
   let fail=true;const ui=setup({state:async()=>{if(fail)throw new Error('IPC unavailable');return {profile:null,client:null,networkAvailable:false};}});
@@ -55,7 +83,7 @@ test('logout removes the old account device list and a revoked session removes a
   let current=snapshot();const ui=setup({state:async()=>current,devices:async()=>({devices:[{deviceLabel:'First account computer',platform:'win32'}]}),logout:async()=>{current=snapshot('first',{logged:false});return current;}});
   await flush();await ui.$('devices').onclick();assert.match(ui.$('device-list').textContent,/First account/);assert.equal(ui.$('device-list').hidden,false);
   await ui.$('logout').onclick();assert.equal(ui.$('device-list').textContent,'');assert.equal(ui.$('device-list').hidden,true);assert.equal(ui.$('apps').children.length,0);assert.equal(ui.$('login-button').disabled,false);assert.equal(ui.$('connect').disabled,true);
-  current.client.sessionError='当前账号的 H2I 访问权限已失效，请联系管理员后重新登录。';ui.poll();await flush();assert.match(ui.$('notice').textContent,/权限已失效/);assert.equal(ui.$('status').textContent,'登录已失效');
+  current.client.sessionError='当前账号的 H2I 访问权限已失效，请联系管理员后重新登录。';ui.poll();await flush();assert.match(ui.$('notice').textContent,/权限已失效/);assert.equal(ui.$('status').textContent,'访问授权已失效');
 });
 
 test('background network checks keep action and application buttons disabled until the client becomes idle',async()=>{
@@ -91,9 +119,11 @@ test('diagnostics show the failed layer and next action, and stale or unreadable
   current.client.diagnostics={state:'connected',checkedAt,summary:'内网检查通过；应用需单独验证。',steps:[{id:'handshake',label:'隧道握手',status:'passed',message:'已收到握手。',action:'',checkedAt},{id:'application',label:'应用页面',status:'unknown',message:'尚未打开应用。',action:'选择下方已授权应用进行验证。',checkedAt:null}]};
   const ui=setup({state:async()=>{if(fail)throw new Error('IPC');return current;},refresh:async()=>{refreshes++;return current;}});
   await flush();assert.equal(ui.$('status').classList.contains('ready'),true);assert.match(ui.$('diagnostic-steps').textContent,/尚未打开应用.*下一步/);assert.equal(ui.$('diagnostic-steps').children[1].dataset.status,'unknown');
+  assert.equal(ui.$('connection-step-services').attributes['aria-current'],'step');
   current.client.network.connected=false;current.client.diagnostics={...current.client.diagnostics,state:'degraded',summary:'域名解析未通过。',steps:[{id:'dns',label:'内网域名解析',status:'failed',message:'未解析到已配置的内网地址。',action:'检查站点 DNS 和分流规则。',checkedAt}]};ui.poll();await flush();assert.equal(ui.$('status').classList.contains('ready'),false);assert.match(ui.$('diagnostic-steps').textContent,/域名解析.*失败.*检查站点 DNS/);
   await ui.$('diagnose').onclick();assert.equal(refreshes,1);
   current.client.network={connected:true,checkedAt:new Date(Date.now()-60000).toISOString()};current.client.diagnostics.state='unknown';ui.poll();await flush();assert.equal(ui.$('status').textContent,'状态待确认');assert.equal(ui.$('status').classList.contains('ready'),false);
+  assert.equal(ui.$('connection-step-network').attributes['aria-current'],'step');assert.equal(ui.$('connection-step-services').attributes['aria-current'],'false');
   assert.match(ui.$('diagnostics-message').textContent,/域名解析/);assert.match(ui.$('diagnostics-action').textContent,/检查站点 DNS/);
   fail=true;ui.poll();await flush();assert.equal(ui.$('diagnostic-steps').children[0].dataset.status,'unknown');assert.match(ui.$('diagnostics-summary').textContent,/无法读取/);assert.equal(ui.$('diagnose').disabled,false);assert.equal(ui.$('diagnose').textContent,'重新读取状态');
   fail=false;await ui.$('diagnose').onclick();assert.equal(ui.$('retry-state').hidden,true);

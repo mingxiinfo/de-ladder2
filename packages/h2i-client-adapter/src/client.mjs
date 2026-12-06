@@ -15,11 +15,11 @@ export function createNativeH2iClient({imported,core,wireguard,fetchImpl=createP
   const api=core.createLauncherClient({baseUrl:imported.profile.config.bootstrapApiBaseUrl,fetchImpl});
   const diagnostics=createDiagnosticTracker(now);
   let auth=null,session=null,network=null,access=null,busy=false,monitor=null,lastRenewed=0,sessionPlatform=process.platform,sessionError=null;
-  const invalidate=message=>{auth=null;access=null;sessionError=message;diagnostics.set('account','failed',message,'重新登录；如权限被撤销，请联系此部署管理员。');if(network)network.evidence={...network.evidence,connected:false};};
-  const expire=()=>{if(auth&&auth.expiresAt<=now())invalidate('登录已过期，请重新登录。');};
+  const invalidate=message=>{auth=null;access=null;sessionError=message;diagnostics.set('account','failed',message,'重新验证设备密码或使用兼容账号登录；如授权被撤销，请联系目标电脑的管理员。');if(network)network.evidence={...network.evidence,connected:false};};
+  const expire=()=>{if(auth&&auth.expiresAt<=now())invalidate(auth.provider==='native-device'?'设备访问会话已过期，请重新输入设备密码。':'登录已过期，请重新登录。');};
   const state=()=>{expire();const evidence=network?structuredClone(network.evidence):null;
     if(evidence&&!freshNetworkEvidence(evidence,now())){evidence.connected=false;evidence.stale=true;}
-    return {deploymentId:imported.profile.deploymentId,authenticated:!!auth,userId:auth?.userId??null,sessionError,
+    return {deploymentId:imported.profile.deploymentId,authenticated:!!auth,authKind:auth?(auth.provider==='native-device'?'device':'account'):null,userId:auth?.userId??null,sessionError,
       access:access?{...access,applications:access.applications.map(value=>({...value}))}:null,network:evidence,leasePending:!!session,busy,
       diagnostics:diagnostics.snapshot({network:network?.evidence,busy,authenticated:!!auth})};};
   const failed=(id,error)=>{if(error.networkEvidence){for(const key of networkStepIds)if(!error.networkEvidence.steps?.some(item=>item.id===key))diagnostics.set(key,'unknown','本轮检查未完成此阶段。','处理前面的失败项后重新检查。');diagnostics.evidence(error.networkEvidence);}diagnostics.fail(error.diagnosticStage??id,error);};
@@ -36,14 +36,15 @@ export function createNativeH2iClient({imported,core,wireguard,fetchImpl=createP
   async function refreshAccess(device) {
     try {
       const current=active(),result=await json('/internal/v1/mincave/session',{body:device?{device}:{}});
-      if(result.allowed!==true||result.userId!==current.userId||result.authProvider!=='local-password'||!['admin','employee'].includes(result.role))throw Object.assign(new Error('The QPJoy session does not match the authenticated local user'),{status:403});
+      if(result.allowed!==true||result.userId!==current.userId||result.authProvider!==current.provider||!['admin','employee'].includes(result.role)
+        ||current.provider==='native-device'&&(result.role!=='employee'||result.canManage!==false))throw Object.assign(new Error('The QPJoy session does not match the authenticated local user'),{status:403});
       access={allowed:true,userId:result.userId,role:result.role,canManage:result.canManage===true,applications:applications(result.applications)};
-      diagnostics.set('account','passed','已核对当前账号身份与 H2I 访问权限。','内网访问权限已确认，继续检查网络连接。');
+      diagnostics.set('account','passed',current.provider==='native-device'?'已验证设备密码授予的服务访问权限。':'已核对当前账号身份与 H2I 访问权限。','访问授权已确认，继续检查网络连接。');
       return state();
     } catch(error) {
       // Only this full H2I session check establishes revoked account access.
       // A 403 from an individual resource must not log out the whole account.
-      if(error.status===401||error.status===403)invalidate(error.status===401?'登录已失效，请重新登录。':'当前账号的 H2I 访问权限已失效，请联系管理员后重新登录。');
+      if(error.status===401||error.status===403)invalidate(auth?.provider==='native-device'?'设备访问授权已失效，请核对目标电脑的设备密码并重新连接。':error.status===401?'登录已失效，请重新登录。':'当前账号的 H2I 访问权限已失效，请联系管理员后重新登录。');
       else failed('identity',error);
       error.diagnosticStage=error.status===401||error.status===403?'account':'identity';
       throw error;
@@ -85,10 +86,27 @@ export function createNativeH2iClient({imported,core,wireguard,fetchImpl=createP
         if(typeof token?.access_token!=='string'||!token.access_token||token.token_type!=='Bearer'||token.auth_provider!=='local-password'
           ||token.audience!=='mx-sdk'||typeof userId!=='string'||!userId||token.subject!==`user:${userId}`
           ||!Number.isFinite(expiresAt)||expiresAt<=now())throw new Error('The SDK did not return a valid local user token');
-        auth={token:token.access_token,userId,expiresAt};
+        auth={token:token.access_token,userId,expiresAt,provider:'local-password'};
         await refreshAccess(device);
       } catch(error){auth=null;access=null;failed([401,403].includes(error.status)?'account':loginStage,error);
         if(loginStage==='identity'&&![401,403].includes(error.status))diagnostics.set('account','blocked','身份入口尚未验证，无法检查账号授权。');throw error;}finally{busy=false;password='';}
+      return state();
+    },
+    async authenticateDeviceSession(token,{device}={}) {
+      if(busy||network||session)throw new Error('Disconnect the previous network session before changing credentials');
+      busy=true;auth=null;access=null;sessionError=null;diagnostics.resetAccount();
+      diagnostics.set('account','pending','正在验证设备密码授予的服务访问权限。');
+      try {
+        const userId=token?.principal?.kind==='user'?token.principal.userId:null,expiresAt=Date.parse(token?.expires_at);
+        const scopes=typeof token?.scope==='string'?token.scope.split(/\s+/).filter(Boolean):[];
+        if(typeof token?.access_token!=='string'||!token.access_token||token.access_token.length>4096||token.token_type!=='Bearer'
+          ||token.auth_provider!=='native-device'||token.audience!=='mx-sdk'||typeof userId!=='string'||!userId||token.subject!==`user:${userId}`
+          ||scopes.length!==1||scopes[0]!=='auth.read'||!Array.isArray(token.principal.roles)||token.principal.roles.some(role=>/admin/i.test(role))
+          ||!Array.isArray(token.principal.scopes)||token.principal.scopes.length!==1||token.principal.scopes[0]!=='auth.read'
+          ||!Number.isFinite(expiresAt)||expiresAt<=now()||expiresAt>now()+8*3600000+30000)throw new Error('The device credential did not return a restricted access session');
+        auth={token:token.access_token,userId,expiresAt,provider:'native-device'};
+        await refreshAccess(device);
+      }catch(error){auth=null;access=null;failed('account',error);throw error;}finally{busy=false;token=null;}
       return state();
     },
     refreshAccess,

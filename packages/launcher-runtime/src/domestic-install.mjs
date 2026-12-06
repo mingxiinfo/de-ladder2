@@ -86,6 +86,8 @@ export function prepareDomesticRelease(input, materials) {
     stop.content = stop.content.replace('set -eu\n', `set -eu\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\nLC_ALL=C\nexport PATH LC_ALL\n/bin/sh '${current}/peer-gate-close.sh'\n`);
     for (const file of [applyFile, start, stop]) file.sha256 = hash(file.content);
     const servicesControl = renderDomesticServicesControl(profile, control.files);
+    start.content = start.content.replace(`/bin/sh '${current}/network-apply.sh'`, `${servicesControl.guardCommand}\n/bin/sh '${current}/network-apply.sh'`);
+    stop.content = stop.content.replace('set -eu\n', `set -eu\n${servicesControl.blockCommand}\n`); stop.sha256 = hash(stop.content);
     start.content += servicesControl.restoreCommand + '\n'; start.sha256 = hash(start.content);
     files.push(...servicesControl.files.map(file => ({ ...file, sha256: hash(file.content) })));
   }
@@ -402,12 +404,16 @@ def verify():
         services_policy = services['policy']()
         if services_policy != e['servicesPolicy']: raise ValueError('changed-services-policy')
         state = services['accept']({'schemaVersion': 1, 'kind': 'services.status', 'deploymentId': e['deploymentId'], 'profileHash': policy['profileHash'], 'requestId': 'installer-reuse'})
-        if state.get('status') != 'status' or state.get('capability') != 'services-v1': raise ValueError('unconfirmed-services-state')
+        if state.get('status') != 'status' or state.get('capability') != 'services-v1' or state.get('serviceAccess') != 'published-services' or state.get('rendererVersion') != 3: raise ValueError('unconfirmed-services-state')
         if state['revision']:
             services_config = services['render'](services_policy, state['services'], state['generation'])
             if inactive: raise ValueError('published-services-require-explicit-recovery')
     def baseline_rows(table, chain):
         actual = rules(table, chain)
+        if e['servicesPolicy'] and table == 'filter' and chain == policy['forwardChain']:
+            guard = services['access_jump'](services_policy)
+            if actual.count(guard) != 1: raise ValueError('changed-service-access-guard')
+            actual.remove(guard)
         if services_config:
             for hook in services_config['firewall']['hooks']:
                 if hook['table'] == table and hook['base'] == chain:

@@ -105,12 +105,88 @@ test('actual administrator upgrade copies only controller files, preserves compl
   const parent=path.resolve('.state');await mkdir(parent,{recursive:true});const directory=await mkdtemp(path.join(parent,'services-upgrade-test-'));
   t.after(async()=>{assert.ok(directory.startsWith(parent+path.sep+'services-upgrade-test-'));await rm(directory,{recursive:true,force:true});});
   const invocation=buildDomesticServicesControllerInvocation(profile),settings=JSON.parse(Buffer.from(invocation.input.match(/b64decode\('([^']+)'\)/)[1],'base64'));
-  const output=runPython(SERVICES_UPGRADE_FIXTURE,{source:SERVICES_UPGRADE_PROGRAM,directory,settings,request:request()});assert.match(output,/upgrade scenarios: 10/);
+  const output=runPython(SERVICES_UPGRADE_FIXTURE,{source:SERVICES_UPGRADE_PROGRAM,directory,settings,request:request()});assert.match(output,/upgrade scenarios: 12/);
 });
+
+test('actual Python access chains deny unpublished ports and peer transit through boot, rule replacement, stop and drift',()=>{
+  const direct=pyPolicy(profile), openvpn={...direct,siteInterface:'qpo-testsite'};
+  const output=runPython(SERVICE_ACCESS_FIXTURE,{source:SERVICES_EXECUTOR,policies:[direct,openvpn],request:request()});
+  assert.match(output,/access transitions verified/);
+});
+
+const SERVICE_ACCESS_FIXTURE=String.raw`
+import sys,json,types,copy,ipaddress,shlex
+r=json.load(sys.stdin);sys.modules['fcntl']=types.SimpleNamespace()
+for p in r['policies']:
+ n={'__name__':'fixture','__file__':p['root']+'/releases/test/services-sync.py'};exec(r['source'],n)
+ base=p['peerGate']['forward'];gate=p['peerGate']['chain'];iface=p['interface'];site=p['siteInterface'];client='10.204.0.10';internal=p['internalAddress']
+ lease=True;chains={('filter','FORWARD'):[],('filter','INPUT'):[],('nat','PREROUTING'):[],('nat','POSTROUTING'):[]}
+ def ipt(table,args,optional=False):
+  op,name=args[:2];key=(table,name)
+  if op=='-S':return (1,'') if key not in chains else (0,'\n'.join('-A '+name+' '+shlex.join(row) for row in chains[key]))
+  if op=='-C':return (0 if args[2:] in chains.get(key,[]) else 1,'')
+  if op=='-N':assert key not in chains;chains[key]=[]
+  elif op=='-A':chains[key].append(args[2:])
+  elif op=='-I':chains[key].insert(int(args[2])-1,args[3:])
+  elif op=='-D':chains[key].remove(args[2:])
+  else:raise AssertionError(args)
+  return 0,''
+ n['ipt']=ipt;n['peer_gate']=lambda p:None
+ n['read']=lambda path:('ipt -t filter -A '+base+' -m comment --comment '+p['peerGate']['comment']+' -j '+gate+'\nipt -t filter -A '+base+" -m comment --comment 'qpjoy:"+p['deploymentId']+":domestic:fixture' -j RETURN\n").encode()
+ def visit(name,packet):
+  if name==gate:return 'RETURN' if lease else 'DROP'
+  for rule in chains.get(('filter',name),[]):
+   options={rule[i]:rule[i+1] for i in range(0,len(rule),2)};match=True
+   for flag,key in [('-i','i'),('-o','o'),('-p','proto'),('--dport','dport'),('--sport','sport')]:
+    if flag in options and str(packet.get(key))!=options[flag]:match=False
+   for flag,key in [('-s','src'),('-d','dst')]:
+    if flag in options and ipaddress.ip_address(packet[key]) not in ipaddress.ip_network(options[flag],strict=False):match=False
+   if '--ctstate' in options and packet.get('state','NEW') not in options['--ctstate'].split(','):match=False
+   if '--ctdir' in options and packet.get('dir')!=options['--ctdir']:match=False
+   if not match:continue
+   jump=options['-j'];out=jump if jump in ['ACCEPT','DROP','RETURN'] else visit(jump,packet)
+   if out!='RETURN' or jump=='RETURN':return out
+  return 'RETURN'
+ def packet(port=8080,proto='tcp',dst=internal,reply=False):
+  value={'i':iface,'o':site,'src':client,'dst':dst,'proto':proto,'dport':port,'sport':55000}
+  if reply:value={'i':site,'o':iface,'src':internal,'dst':client,'proto':proto,'sport':port,'dport':55000,'state':'ESTABLISHED'}
+  return value
+ n['block_access'](p);n['ensure_access_guard'](p)
+ # Simulate network-start exposing the owned chain in front of foreign ACCEPT.
+ chains[('filter','FORWARD')]+=[['-j',gate],['-j',base],['-j','ACCEPT']]
+ # A legacy blanket Internal ACCEPT must remain unreachable behind the guard.
+ chains[('filter',base)].append(['-i',iface,'-s',p['clientSubnet'],'-d',internal+'/32','-j','ACCEPT'])
+ assert visit('FORWARD',packet(p['dnsPort'],'udp'))=='DROP'
+ n['unblock_access'](p)
+ assert visit('FORWARD',packet(p['dnsPort'],'udp'))=='ACCEPT'
+ assert visit('FORWARD',packet(p['dnsPort'],'tcp',reply=True))=='ACCEPT'
+ for port in [22,3001,18090,18443,15432,8080]:assert visit('FORWARD',packet(port))=='DROP',port
+ assert visit('FORWARD',packet(dst='10.204.0.11'))=='DROP'
+ dto=r['request'];config=n['render'](p,dto['services'],dto['generation']);n['create_chains'](config);n['attach'](p,config)
+ state={'generation':dto['generation'],'rendererVersion':3};n['check_hooks'](config);n['check_access'](p,state,config)
+ for port,proto in [(8080,'tcp'),(8081,'tcp'),(5433,'tcp'),(8082,'udp')]:
+  assert visit('FORWARD',packet(port,proto))=='ACCEPT';assert visit('FORWARD',packet(port,proto,reply=True))=='ACCEPT'
+ assert visit('FORWARD',packet(8082,'tcp'))=='DROP'
+ lease=False;assert visit('FORWARD',packet(8080))=='DROP';lease=True
+ n['detach'](config)
+ assert visit('FORWARD',packet(8080))=='DROP';assert visit('FORWARD',packet(18443))=='DROP'
+ n['attach'](p,config);assert visit('FORWARD',packet(8080))=='ACCEPT'
+ n['block_access'](p);n['block_access'](p)
+ assert visit('FORWARD',packet(8080))=='DROP'
+ # Stop removes the site hook, but the persistent blocker still precedes foreign rules.
+ chains[('filter','FORWARD')].remove(['-j',base]);assert visit('FORWARD',packet(8080))=='DROP'
+ chains[('filter','FORWARD')].insert(2,['-j',base]);n['unblock_access'](p)
+ n['check_access'](p,state,config)
+ chains[('filter',n['access_chain'](p)['name'])].insert(0,['-j','ACCEPT'])
+ try:n['check_access'](p,state,config)
+ except Exception:pass
+ else:raise AssertionError('modified guard accepted')
+print('access transitions verified')
+`;
 
 const SERVICES_TRANSACTION_FIXTURE=String.raw`
 import sys,json,types,pathlib,os,copy,stat
-r=json.load(sys.stdin);base=pathlib.Path(r['directory']);sys.modules['fcntl']=types.SimpleNamespace(LOCK_EX=2,LOCK_NB=4,flock=lambda *a:None)
+r=json.load(sys.stdin);base=pathlib.Path(r['directory']);sys.modules['fcntl']=types.SimpleNamespace(LOCK_SH=1,LOCK_EX=2,LOCK_NB=4,flock=lambda *a:None)
 if not hasattr(os,'O_NOFOLLOW'):os.O_NOFOLLOW=0
 if not hasattr(os,'fchmod'):os.fchmod=lambda *a:None
 original_symlink=os.symlink;original_unlink=os.unlink;original_exists=pathlib.Path.exists;original_islink=pathlib.Path.is_symlink
@@ -133,7 +209,7 @@ for scenario in ['plan','apply','reload-failure','rollback-failure','interrupted
  n['read']=read;n['peer_gate']=lambda p:None;n['vhost']=lambda p:root/'nginx.conf'
  n['switch']=lambda path,target:links.__setitem__(str(path),str(target))
  n['trusted_link']=lambda path,target:n['require'](links.get(str(path))==str(target))
- chains={('filter',p['peerGate']['forward']):[['-m','comment','--comment',p['peerGate']['comment'],'-j',p['peerGate']['chain']]],('filter','INPUT'):[],('nat','PREROUTING'):[],('nat','POSTROUTING'):[]};commands=[];reloads=[]
+ chains={('filter',p['peerGate']['forward']):[['-m','comment','--comment',p['peerGate']['comment'],'-j',p['peerGate']['chain']]],('filter','FORWARD'):[],('filter','INPUT'):[],('nat','PREROUTING'):[],('nat','POSTROUTING'):[]};commands=[];reloads=[]
  def ipt(table,args,optional=False):
   commands.append(['iptables',table,*args]);op,name=args[:2];key=(table,name)
   if op=='-S':return (1,'') if key not in chains else (0,'\n'.join('-A '+name+' '+__import__('shlex').join(row) for row in chains[key]))
@@ -145,6 +221,7 @@ for scenario in ['plan','apply','reload-failure','rollback-failure','interrupted
   else:raise AssertionError(args)
   return 0,''
  n['ipt']=ipt
+ n['ensure_access_guard'](p)
  def command(args,optional=False):
   commands.append(args)
   if args[0]=='/usr/sbin/nginx':return 0,'# configuration file /etc/nginx/nginx.conf:\nhttp {}'
@@ -174,6 +251,20 @@ for scenario in ['plan','apply','reload-failure','rollback-failure','interrupted
  if scenario=='apply':
   assert result['status']=='applied',result;assert len(reloads)==1;assert n['accept'](dto)['status']=='applied';assert len(reloads)==1
   status={k:dto[k] for k in ['schemaVersion','deploymentId','profileHash','requestId']};status['kind']='services.status';check=n['accept'](status);assert check['services']==dto['services'] and check['task']['status']=='applied'
+  locks=[];n['fcntl'].flock=lambda fd,mode:locks.append(mode)
+  assert n['accept'](status)['serviceAccess']=='published-services';assert locks[-1]==n['fcntl'].LOCK_SH|n['fcntl'].LOCK_NB
+  n['fcntl'].flock=lambda *args:(_ for _ in ()).throw(BlockingIOError('deployment is changing'))
+  try:n['accept'](status)
+  except BlockingIOError:pass
+  else:raise AssertionError('status bypassed mutation lock')
+  n['fcntl'].flock=lambda *args:None
+  guarded=chains[('filter',n['access_chain'](p)['name'])];guarded.insert(0,['-j','ACCEPT'])
+  replay=copy.deepcopy(dto);replay['requestId']='reused-new-id'
+  for changed in [dto,replay,status]:
+   try:n['accept'](changed)
+   except Exception:pass
+   else:raise AssertionError('drifted access guard reported successful')
+  guarded.pop(0)
   # Reboot restore may recreate missing chains, preserving the peer gate first.
   n['restore']();assert chains[('filter',p['peerGate']['forward'])][0][-1]==p['peerGate']['chain']
   # A port change is a new immutable generation, with a matching revision.
@@ -193,7 +284,7 @@ os.geteuid=lambda:0;links={};original_lstat=pathlib.Path.lstat;original_exists=p
 pathlib.Path.lstat=lambda p:types.SimpleNamespace(st_mode=stat.S_IFLNK|0o777,st_uid=0) if str(p) in links else original_lstat(p)
 pathlib.Path.exists=lambda p:str(p) in links or original_exists(p);pathlib.Path.is_symlink=lambda p:str(p) in links or original_islink(p)
 os.readlink=lambda p:links[str(p)] if str(p) in links else original_readlink(p)
-for scenario in ['plan','apply','initialize-failure','commit-failure','interrupted','tampered','pending','published','published-reload-failure','published-commit-failure']:
+for scenario in ['plan','apply','initialize-failure','commit-failure','interrupted','tampered','pending','published','published-v2','published-prepare-failure','published-reload-failure','published-commit-failure']:
  root=base/scenario;root.mkdir();(root/'releases').mkdir();e=copy.deepcopy(r['settings']);e['root']=str(root);e['apply']=scenario!='plan';e['restoreCommand']='/usr/bin/python3 -I -B '+str(root)+'/current/services-sync.py --restore'
  e['publicCertificate']={'certificateFile':str(root)+'/current/server.crt','privateKeyFile':str(root)+'/current/server.key'}
  n={'EXPECTED':e,'__name__':'fixture'};exec(r['source'],n)
@@ -201,8 +292,9 @@ for scenario in ['plan','apply','initialize-failure','commit-failure','interrupt
  n['trusted_link']=lambda p,target:n['require'](links.get(str(p))==str(target));n['switch_current']=lambda root,target:links.__setitem__(str(root/'current'),str(target))
  n['verify_links']=lambda *args:{'wg':123,'peer':456};n['unchanged_services']=lambda before:n['require'](before=={'wg':123,'peer':456})
  names=['wireguard.conf','nginx.conf','network-apply.sh','network-remove.sh','network-start.sh','network-stop.sh','network.service','server.crt','server.key','ca.crt','peer-sync.py','peer-policy.json','peer-base.conf','peer-watchdog.service']
- contents={name:('owned fixture '+name+'\n').encode() for name in names};contents['peer-sync.py']=b'def main(): pass\n';contents['network-start.sh']=b'#!/bin/sh\nset -eu\n'
- contents['peer-policy.json']=n['encoded']({'schemaVersion':1,'deploymentId':e['deploymentId'],'profileHash':e['profileHash'],'root':str(root),'interface':'qpl-'+e['suffix'][:8]+'-d','sshUser':e['sshUser'],'gateChain':'QPL'+e['suffix']+'DG','forwardChain':'QPL'+e['suffix']+'DFW','gateComment':'test-gate'})
+ contents={name:('owned fixture '+name+'\n').encode() for name in names};contents['peer-sync.py']=b'def main(): pass\n';contents['network-start.sh']=("#!/bin/sh\nset -eu\n/bin/sh '"+str(root)+"/current/network-apply.sh'\n").encode();contents['network-stop.sh']=b'#!/bin/sh\nset -eu\n'
+ contents['network-apply.sh']=("ipt -t filter -A QPL"+e['suffix']+"DFW -m comment --comment 'qpjoy:"+e['deploymentId']+":domestic:fixture' -j RETURN\n").encode()
+ contents['peer-policy.json']=n['encoded']({'schemaVersion':1,'deploymentId':e['deploymentId'],'profileHash':e['profileHash'],'root':str(root),'interface':'qpl-'+e['suffix'][:8]+'-d','clientSubnet':e['clientSubnet'],'sshUser':e['sshUser'],'gateChain':'QPL'+e['suffix']+'DG','forwardChain':'QPL'+e['suffix']+'DFW','gateComment':'test-gate'})
  manifest={'schemaVersion':1,'deploymentId':e['deploymentId'],'interface':'qpl-'+e['suffix'][:8]+'-d','domesticAddress':e['domesticAddress'],'clientSubnet':e['clientSubnet'],'wireguardPort':e['wireguardPort'],'publicPort':e['publicPort'],'hostname':e['hostname'],'control':{'unit':'qpjoy-'+e['suffix']+'-peers.service','sshUser':e['sshUser']},'files':[{'name':name,'sha256':n['digest'](contents[name]),'mode':'0700' if name.endswith('.sh') else '0600'} for name in names]}
  published=scenario.startswith('published')
  if published:
@@ -215,6 +307,17 @@ for scenario in ['plan','apply','initialize-failure','commit-failure','interrupt
  (old/'manifest.json').write_bytes(raw);(old/'SHA256SUMS').write_bytes((''.join(row['sha256']+'  '+row['name']+'\n' for row in manifest['files'])+oldid+'  manifest.json\n').encode())
  (root/'owner').write_bytes(('QPJOY_DEPLOYMENT_V1:'+e['deploymentId']+'\n').encode());(root/'deploy.lock').write_bytes(b'');links[str(root/'current')]=str(old)
  receipt={'schemaVersion':1,'deploymentId':e['deploymentId'],'releaseId':oldid,'stage':'network-installed','h2iVerified':False};receiptbytes=n['encoded'](receipt);(root/'receipt.json').write_bytes(receiptbytes)
+ chains={('filter','QPL'+e['suffix']+'DFW'):[['-m','comment','--comment','test-gate','-j','QPL'+e['suffix']+'DG']],('filter','FORWARD'):[],('filter','INPUT'):[],('nat','PREROUTING'):[],('nat','POSTROUTING'):[]}
+ def ipt(table,args,optional=False):
+  op,name=args[:2];key=(table,name)
+  if op=='-S':return (1,'') if key not in chains else (0,'\n'.join('-A '+name+' '+__import__('shlex').join(row) for row in chains[key]))
+  if op=='-C':return (0 if args[2:] in chains.get(key,[]) else 1,'')
+  if op=='-N':assert key not in chains;chains[key]=[]
+  elif op=='-A':chains[key].append(args[2:])
+  elif op=='-I':chains[key].insert(int(args[2])-1,args[3:])
+  elif op=='-D':chains[key].remove(args[2:])
+  else:raise AssertionError(args)
+  return 0,''
  def prepare_module(source,module):
   __import__('builtins').exec(source,module)
   if source!=e['executor']:return
@@ -226,15 +329,18 @@ for scenario in ['plan','apply','initialize-failure','commit-failure','interrupt
     raise
   module['read']=read;module['trusted_link']=lambda p,target:n['require'](links.get(str(p))==str(target))
   module['switch']=lambda p,target:links.__setitem__(str(p),str(target))
-  module['peer_gate']=lambda p:None;module['check_hooks']=lambda config:None
+  module['peer_gate']=lambda p:None;module['ipt']=ipt
+  if scenario=='published-prepare-failure':module['publish']=lambda *args:(_ for _ in ()).throw(ValueError('publish failed after access guard'))
  n['exec']=prepare_module
  if published:
   state=root/'services';state.mkdir();(state/'tasks').mkdir();(state/'releases').mkdir();(state/'owner').write_bytes(('QPJOY_SERVICES_V1:'+e['deploymentId']+'\n').encode())
   module={'__name__':'fixture','__file__':str(old/'services-sync.py')};prepare_module(e['executor'],module)
   dto=r['request'];saved={'schemaVersion':1,'deploymentId':e['deploymentId'],'requestId':dto['requestId'],'revision':dto['revision'],'generation':dto['generation'],'services':dto['services']}
-  prior=module['render_state'](previous_policy,saved);previous_target=state/'releases'/saved['generation'];previous_target.mkdir()
+  if scenario=='published-v2':saved['rendererVersion']=2
+  prior=module['render_state'](previous_policy,saved);previous_target=module['state_target'](saved);previous_target.mkdir()
   (previous_target/'nginx.conf').write_bytes(prior['nginx'].encode());(previous_target/'firewall.json').write_bytes(module['compact'](prior['firewall']).encode());(previous_target/'spec.json').write_bytes(module['compact'](saved['services']).encode())
   (state/'state.json').write_bytes(module['compact'](saved).encode());service_bytes=(state/'state.json').read_bytes()
+  module['create_chains'](prior);module['attach'](previous_policy,prior)
   links[str(state/'current')]=str(previous_target);links[str(module['vhost'](previous_policy))]=str(state/'current'/'nginx.conf')
  if scenario=='tampered':(old/'wireguard.conf').write_bytes(b'foreign')
  if scenario=='pending':(root/'services-controller-upgrade.json').write_text('{"status":"pending"}')
@@ -255,7 +361,7 @@ for scenario in ['plan','apply','initialize-failure','commit-failure','interrupt
   assert args[:3]==['/usr/bin/python3','-I','-B'] and args[-1]=='--restore'
   if scenario=='initialize-failure':raise ValueError('initialize failed')
   if scenario=='interrupted':n['interrupted'](15,None)
-  source=pathlib.Path(args[3]);module={'__name__':'fixture','__file__':str(source)};exec(source.read_text(encoding='utf8'),module)
+  source=pathlib.Path(args[3]);module={'__name__':'fixture','__file__':str(source)};prepare_module(source.read_text(encoding='utf8'),module)
   module['directory']=lambda p:None
   def read(path,optional=False):
    try:return pathlib.Path(path).read_bytes()
@@ -265,10 +371,10 @@ for scenario in ['plan','apply','initialize-failure','commit-failure','interrupt
   module['read']=read;module['vhost']=lambda p:root/'nginx-services.conf';module['restore']();return ''
  n['command']=command;outcome,previous,new,stage=n['install']()
  if scenario=='plan':assert outcome=='planned',(outcome,stage);assert initial=={str(p):p.read_bytes() for p in root.rglob('*') if p.is_file()};assert not commands
- elif scenario=='published':
+ elif scenario in ['published','published-v2']:
   assert outcome=='installed',(outcome,stage)
-  upgraded=json.loads((state/'state.json').read_bytes());assert upgraded=={**saved,'rendererVersion':2}
-  assert links[str(state/'current')]==str(state/'releases'/(saved['generation']+'-http-v2'))
+  upgraded=json.loads((state/'state.json').read_bytes());assert upgraded=={**saved,'rendererVersion':3}
+  assert links[str(state/'current')]==str(state/'releases'/(saved['generation']+'-access-v3'))
   assert 'error_page 497 = @plain_http;' in pathlib.Path(links[str(state/'current')],'nginx.conf').read_text()
   assert (previous_target/'nginx.conf').read_text()==prior['nginx'];assert len(reloads)==1
   assert all(cmd[0]!='/usr/bin/python3' for cmd in commands)
@@ -278,12 +384,14 @@ for scenario in ['plan','apply','initialize-failure','commit-failure','interrupt
   _,updated,data,_=n['validate_release'](root,new)
   for name,value in contents.items():assert (old/name).read_bytes()==value
   for name in names:
-   if name not in ['peer-sync.py','network-start.sh']:assert data[name]==contents[name]
+   if name not in ['peer-sync.py','network-start.sh','network-stop.sh']:assert data[name]==contents[name]
   assert data['peer-sync-base.py']==contents['peer-sync.py'];assert len(commands)==1
   assert n['install']()[0]=='already-current';assert len(commands)==1
  elif scenario in ['tampered','pending']:assert outcome=='preflight-blocked';assert not commands;assert links[str(root/'current')]==str(old)
  else:
   assert outcome=='rolled-back',(outcome,stage);assert links[str(root/'current')]==str(old) and (root/'receipt.json').read_bytes()==receiptbytes
-  if published:assert links[str(state/'current')]==str(previous_target) and (state/'state.json').read_bytes()==service_bytes
-print('upgrade scenarios: 10')
+  if published:
+   assert links[str(state/'current')]==str(previous_target) and (state/'state.json').read_bytes()==service_bytes
+   scenario='published-retry';e['apply']=False;assert n['install']()[0]=='planned'
+print('upgrade scenarios: 12')
 `;

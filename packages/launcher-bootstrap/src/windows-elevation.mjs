@@ -424,7 +424,10 @@ export class ElevationRuntime {
   clientProfile() { return this.session ? this.session.call('clientProfile') : this.local.clientProfile(); }
   adminAccount() { return this.session ? this.session.call('adminAccount') : this.local.adminAccount(); }
   adminToken(body) { return this.session ? this.session.call('adminToken', [body]) : this.local.adminToken(body); }
-  services() { return this.session ? this.session.call('services') : this.local.services(); }
+  async services() {
+    if (this.session) try { return await this.session.call('services'); } catch { /* A lost authorized worker cannot erase the local display history. */ }
+    return this.local.services();
+  }
   pairing(body) { return this.session ? this.session.call('pairing', [body]) : this.local.pairing(body); }
   serviceTask(id) { return this.session ? this.session.call('serviceTask', [id]) : this.local.serviceTask(id); }
   saveServices(body) { return this.session ? this.session.call('saveServices', [body]) : this.local.saveServices(body); }

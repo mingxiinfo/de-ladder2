@@ -4,10 +4,16 @@ de-llaaddddeerr 的第二层：**Launcher v2、可选部署形态与多机运行
 
 当前第一优先级是 Launcher 和 MX-H2I / MinCave：先完善 1 Linux Domestic + 1 Internal 的安装、H2I 内网与应用访问，Internal 覆盖 Linux 原生/Docker、Windows/macOS 原生；由无公网的 Internal 经 SSH 推送 Domestic，再主动建立隧道。顺序为 P0 契约与复用准备 → P1 完整跳板 → P2 堡垒机 → P3 多机负载与容灾 → P4 可选 Kubernetes。单节点断线恢复、备份与升级属于 P1。mx-rig、DataPort、Hub、mx-pay 等业务迁移暂缓。
 
-**现在的状态（2026-12-03）：产品为 QP Tunnel Internal / QP Tunnel Connect，Electron 与网页共用安装、概览和服务配置。本轮按 main 主线选取 prod `80c3a6b` 的 Core、客户端地址回退、平台引擎与验收素材，已实施分批代码集成；Core 默认从本仓构建，不再依赖外部 v1 工作区，见 [docs/47](docs/47.main-prod-integration.md)。没有整体合并 prod，也不自动更新已安装服务。此前 Windows/Domestic 的站点隧道、公网 HTTPS、服务映射及 H2I 账号/租约/撤权已有实测，见 [docs/45](docs/45.gateway-service-management-and-client-dev.md)；本轮 501 项自动化、隔离 Core/Identity 和 Windows 制品完整性检查通过，macOS 真实跨机 H2I、三系统完整安装、Docker/K8s 与多机高可用仍未验收。P0/P1 门槛见 [docs/33](docs/33.p0-p1-jump-access-task-breakdown.md)。**
+**当前工作（2026-12-05）：QP Tunnel v1.0 定义为内网穿透工具，连接设备作为默认首项；二级导航整理部署公网入口、本机设备、发布服务与真实拓扑，主表单显式规划公网端口，见 [docs/64](docs/64.qp-tunnel-port-topology.md)。发布者继续从 Internal 推送部署 Domestic。多 Internal 共用 Domestic 所需的统一注册、端口预留、服务目录和路由/ACL 为下一步设计，尚未实现；本轮全仓离线检查及隔离 Electron 验证通过，未打包部署。**
+
+上一轮统一窗口与设备访问（2026-12-04）：新增 9 位设备码 + 12 位设备密码的非管理员受限会话，以及 Domestic renderer 3 的已发布端口隔离，见 [docs/62](docs/62.qp-tunnel-unified-device-access.md)。该轮源码实现与隔离验证完成，尚未部署；现役 renderer 2 的现场结果见 [docs/60](docs/60.macos-sonoma-lock-and-windows-authorization.md)，Mac 手动联网仍待验收。当前实现为一台 Domestic、一台 Internal 和多个访问者。
+
+上一轮集成基线（2026-12-03）：按 main 主线选取 prod `80c3a6b` 的 Core、客户端地址回退、平台引擎与验收素材；Core 默认从本仓构建，不依赖外部 v1 工作区，见 [docs/47](docs/47.main-prod-integration.md)。该轮 501 项自动化、隔离 Core/Identity 和 Windows 制品检查属于历史结果，不替代本轮验证。没有整体合并 prod，也不自动更新已安装服务；P0/P1 门槛见 [docs/33](docs/33.p0-p1-jump-access-task-breakdown.md)。
 
 ## 从哪看起
 
+- [内网穿透、拓扑与端口规划](docs/64.qp-tunnel-port-topology.md)：连接设备优先的二级导航、Internal 推送部署、真实端口路径，以及多设备共用入口的最小设计与验收标准。
+- [统一窗口与受限设备访问](docs/62.qp-tunnel-unified-device-access.md)：手动换密/关闭、8 小时会话、限速与撤权、已发布端口 + DNS 边界，以及本轮尚未部署的状态。设备码不是全球发现地址，IP/私有 CA 首次仍需导入可信资料。
 - [QP Tunnel v1.0 Release Notes](docs/57.qp-tunnel-v1.0-release-notes.md)：主要功能与开始使用的方法，当前仍为候选验收阶段。[统一设备与插件路线](docs/58.device-directory-and-plugin-roadmap.md) 说明数字码目录、订阅、未来集群/SaaS 和远程桌面的设计边界。
 - Connect 连接恢复与分层诊断：[docs/56](docs/56.connect-history-and-diagnostics.md)。重启记住公开连接资料和最近设备，密码与登录状态不保存；故障按入口、授权、组件、租约、隧道、路由、DNS 和应用逐层说明，过期证据不冒充在线。
 - QP Tunnel 1.0 目标用户与发布质量：[docs/55](docs/55.qp-tunnel-1.0-users-and-release-quality.md)。主力用户、发布与访问流程、P0–P2 优先级及本轮缺陷修复；自建技术用户先行，托管普及版与企业能力另行规划。
@@ -27,7 +33,7 @@ de-llaaddddeerr 的第二层：**Launcher v2、可选部署形态与多机运行
 
 Node.js `22.12+`。Internal 与 Connect 使用同一份本仓 Core 公共模块；首次安装依赖和准备平台引擎可能联网，成品运行不从 npm 临时下载引擎。
 
-**Windows 提交、Mac 拉取源码运行 Connect：** 在 Mac 的仓库根目录首次执行 `npm run connect:prepare`，再执行 `npm run connect:dev`。日常退出 Connect 后 `git pull --ff-only`，再运行 `connect:dev`；依赖清单或锁文件变化时重跑 `connect:prepare`。启动自动构建公共模块，并按本机架构下载、校验网络组件；无需同步 Windows 的 `dist/`、`.state/` 或 `node_modules/`。`verify-kit.mjs` 仅属于另行生成的 ZIP 验收材料，Git 源码流程不使用它。完整步骤和版本核对见 [docs/61](docs/61.git-sync-and-connect-development.md)。
+**Windows 提交、Mac 拉取源码运行 Connect：** 在 Mac 的仓库根目录首次执行 `npm run connect:prepare`，再执行 `npm run connect:dev`。日常退出 Connect 后 `git pull --ff-only`，再运行 `connect:dev`；依赖清单或锁文件变化时重跑 `connect:prepare`。启动自动构建公共模块，并按本机架构下载、校验网络组件；单独连接入口不自动安装或启动 PostgreSQL/Core/Identity。无需同步 Windows 的 `dist/`、`.state/` 或 `node_modules/`。`verify-kit.mjs` 仅属于另行生成的 ZIP 验收材料，Git 源码流程不使用它。完整步骤和版本核对见 [docs/61](docs/61.git-sync-and-connect-development.md)，本轮统一入口见 [docs/62](docs/62.qp-tunnel-unified-device-access.md)。
 
 ```sh
 npm run setup                 # Internal 运行依赖

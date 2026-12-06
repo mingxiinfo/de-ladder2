@@ -19,13 +19,35 @@ test('network status requires fresh peer evidence AND an independent access roun
   assert.equal((await health()).status,'unknown');assert.equal(calls,1);
   complete({status:'healthy',code:'SITE_ACCESS_OK'});await new Promise(resolve=>setImmediate(resolve));
   assert.equal((await health()).status,'healthy');
-  now+=101;assert.equal((await health()).status,'unknown');assert.equal(calls,2);
+  now+=101;const refreshing=await health();assert.equal(refreshing.status,'healthy');assert.equal(refreshing.stale,true);assert.equal(refreshing.checking,true);assert.equal(calls,2);
   complete({status:'failed',code:'SITE_ACCESS_TIMEOUT',message:'untrusted-private-log'});await new Promise(resolve=>setImmediate(resolve));
   assert.equal((await health()).status,'failed','fresh peer sync cannot mask a failed data-plane round trip');
   assert.doesNotMatch(JSON.stringify(await health()),/untrusted-private-log/);
   setup.statuses.get(file).status='failed';setup.statuses.get(file).failures=['untrusted-private-log'];
   assert.equal((await health()).status,'failed');assert.doesNotMatch(JSON.stringify(await health()),/untrusted-private-log/);
   setup.statuses.get(file).checkedAt=new Date(0).toISOString();assert.equal((await health()).status,'unknown');
+});
+test('installed service polling retains a completed access check when SCM inspection outlasts the old cache TTL',async t=>{
+  let now=100,calls=0;
+  const setup=await fixture(t,{network:true,siteAccessHealth:{now:()=>now,probe:async()=>{calls++;return {status:'healthy',code:'SITE_ACCESS_OK'};}}});await setup.prepare();
+  const config=setup.configs.values().next().value;
+  config.siteNetwork={schemaVersion:1};config.serviceInstall={schemaVersion:1};config.pki={caFile:join(setup.profile.internal.dataDir,'secrets','pki','ca.crt')};
+  const file=join(setup.profile.internal.dataDir,'network','applied-peers.json');
+  setup.statuses.set(file,{schemaVersion:1,deploymentId:setup.profile.deploymentId,status:'applied',checkedAt:new Date().toISOString()});
+  setup.serviceOperations.inspectInstalledWindowsService=async()=>{
+    await new Promise(resolve=>setImmediate(resolve));now+=6000;
+    return {installed:true,owned:true,state:'Running',ready:true,runsWithoutGui:true};
+  };
+  const snapshot=async()=>(await(await setup.call('/api/state')).json()).runtime;
+  assert.equal((await snapshot()).network.status.health.status,'unknown');
+  const result=await snapshot();assert.equal(result.status.phase,'service-ready');
+  assert.equal(result.network.status.health.status,'healthy');assert.equal(result.network.status.health.stale,false);
+  assert.equal(result.network.status.health.checking,false);assert.equal(calls,1);
+  const checkedAt=result.network.status.health.checkedAt;
+  assert.equal((await snapshot()).network.status.health.checkedAt,checkedAt);assert.equal(calls,1);
+  setup.statuses.get(file).checkedAt=new Date(0).toISOString();
+  const expired=(await snapshot()).network.status.health;
+  assert.equal(expired.status,'unknown');assert.equal(expired.stale,true);assert.equal(expired.checking,false);
 });
 const password = 'test-only-password-never-persist';
 async function fixture(t, { bundle = true, network = false, manifest = true, developmentMode, siteAccessHealth } = {}) {
@@ -157,6 +179,37 @@ test('install API performs the complete runtime sequence with durable stage stat
   assert.equal(repeated.status, 202); assert.equal((await repeated.json()).taskId, accepted.taskId);
   assert.equal(setup.calls.prepare.length, 1); assert.equal(setup.calls.service.filter(action => action === 'install').length, 1);
   assert.equal(JSON.stringify(state).includes(password), false);
+});
+
+test('packaged installed service keeps its deployment lock and running state while a persistent edited draft loses installation checkmarks', {skip:process.platform !== 'win32'}, async t => {
+  const setup = await fixture(t, { network: true });
+  setup.inspectors.domestic = async () => ({ status: 'passed', checks: [] });
+  const request = { expectedRevision: 1, requestId: 'installed-with-draft', adminPassword: password };
+  assert.equal((await setup.call('/api/install', 'POST', request)).status, 202); await setup.app.installation.settled();
+  const prior = await (await setup.call('/api/state')).json(), calls = structuredClone(setup.calls);
+  assert.equal(prior.installation.status.serviceReady, true); assert.equal(prior.runtime.service.status.installed, true);
+  const draft = structuredClone(prior.profile);
+  draft.domestic.ssh.host = '203.0.113.29'; draft.network.endpoint.host = draft.domestic.ssh.host;
+  draft.access.publicBaseUrl = 'https://203.0.113.29'; draft.access.issuer = 'https://203.0.113.29/identity';
+  const rejectedSave = await setup.call('/api/profile', 'PUT', { expectedRevision: 1, profile: draft });
+  assert.equal(rejectedSave.status, 409); assert.match((await rejectedSave.json()).error, /系统服务已接管/);
+  assert.equal((await setup.call('/api/setup', 'PUT', { expectedRevision: prior.setup.revision, expectedProfileRevision: 1,
+    step: 1, view: 'setup', auth: 'password', adminAccount: 'admin', draft })).status, 200);
+  await setup.restart();
+  const edited = await (await setup.call('/api/state')).json();
+  assert.equal(edited.revision, 1); assert.deepEqual(edited.profile, prior.profile);
+  assert.equal(edited.runtime.service.status.ready, true); assert.equal(edited.runtime.service.status.installed, true);
+  assert.equal(edited.installation.status.phase, 'idle'); assert.equal(edited.installation.status.serviceReady, false);
+  assert.equal(edited.installation.status.profileMatches, false); assert.deepEqual(edited.installation.status.stages, []);
+  assert.equal(edited.installation.capabilities.start, false); assert.match(edited.installation.capabilities.reason, /重新查看配置/);
+  assert.equal((await setup.call('/api/install', 'POST', request)).status, 409);
+  assert.equal((await setup.call('/api/profile', 'PUT', { expectedRevision: 1, profile: draft })).status, 409);
+  assert.deepEqual(setup.calls, calls);
+  assert.equal((await setup.call('/api/setup/restart', 'POST', { expectedRevision: edited.setup.revision, expectedProfileRevision: 1 })).status, 200);
+  const restored = await (await setup.call('/api/state')).json();
+  assert.equal(restored.setup.draft, null); assert.equal(restored.installation.status.serviceReady, true);
+  assert.equal(restored.installation.status.phase, 'completed'); assert.equal(restored.installation.status.taskId, prior.installation.status.taskId);
+  assert.deepEqual(setup.calls, calls);
 });
 
 test('installation resumes an interrupted network attempt after reopening, leaving ownership checks to the executor', {skip:process.platform !== 'win32'}, async t => {

@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { serviceDirectory, readServiceJson, writeServiceJson, validateServicesState, emptyServicesState, serviceError } from './service-state.mjs';
 import { normalizeServiceRequests, validateServiceRules, serviceGeneration, serviceReservedPorts } from './service-rules.mjs';
@@ -135,7 +136,11 @@ export async function createServiceManager(runtime, dependencies = {}) {
       }
       if(previous) {
         if(previous.requestHash!==requestHash)throw serviceError('SERVICE_REQUEST_CONFLICT','请求编号已用于其他配置，请刷新后重试。');
-        if(previous.error?.code==='SERVICE_REMOTE_UNCONFIRMED'&&!running){previous.status='queued';await persist();launch(previous);}return {taskId:previous.id,revision:previous.revision};
+        if(previous.error?.code==='SERVICE_REMOTE_UNCONFIRMED'&&!running){
+          // 旧请求的重放也必须在写入锁内核对当前版本，不能恢复另一窗口已替换的整份服务列表。
+          if(previous!==state.tasks.at(-1)||previous.revision!==state.revision||!isDeepStrictEqual(state.services,previous.services))throw serviceError('SERVICE_REVISION_CONFLICT','配置已在其他窗口修改，请刷新后核对。');
+          previous.status='queued';await persist();launch(previous);
+        }return {taskId:previous.id,revision:previous.revision};
       }
       if(running||state.tasks.some(active))throw serviceError('SERVICE_BUSY','上一项服务变更尚未结束，请稍后重试。');
       if(input.expectedRevision!==state.revision)throw serviceError('SERVICE_REVISION_CONFLICT','配置已在其他窗口修改，请刷新后核对。');

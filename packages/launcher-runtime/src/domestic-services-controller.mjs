@@ -18,10 +18,11 @@ export function renderDomesticServicesControl(input, controlFiles) {
   const policy = { schemaVersion: 1, capability: 'services-v1', deploymentId: profile.deploymentId, profileHash: existing.profileHash,
     root, suffix, interface: iface, siteInterface: profile.network.site ? `qpo-${suffix}` : iface,
     internalAddress: profile.network.internalAddress, domesticAddress: profile.network.domesticAddress,
+    clientSubnet: profile.network.clientSubnet, dnsPort: profile.internal.ports.dns, serviceAccess: 'published-services',
     publicHostname: url.hostname, publicHost: url.host, tlsName: `launcher.${profile.access.dns.zone}`,
     publicCertificate: publicCertificatePaths(profile, root),
     reserved: serviceReservedPorts(profile), natPosition: existing.dnsForwarding ? 2 : 1, peerBaseHash: hash(peer.content), peerGate: { chain: existing.gateChain, forward: existing.forwardChain, comment: existing.gateComment } };
-  return { capability: 'services-v1', restoreCommand: `/usr/bin/python3 -I -B ${root}/current/services-sync.py --restore`,
+  return { capability: 'services-v1', guardCommand: `/usr/bin/python3 -I -B ${root}/current/services-sync.py --guard`, blockCommand: `/usr/bin/python3 -I -B ${root}/current/services-sync.py --block`, restoreCommand: `/usr/bin/python3 -I -B ${root}/current/services-sync.py --restore`,
     files: [...controlFiles.map(file => file.name === 'peer-sync.py' ? { ...file, content: SERVICES_DISPATCHER } : { ...file }),
       { name: 'peer-sync-base.py', content: peer.content, mode: '0600' },
       { name: 'services-policy.json', content: JSON.stringify(policy, null, 2) + '\n', mode: '0600' },
@@ -106,6 +107,9 @@ def command(args,optional=False):
 def ipt(table,args,optional=False): return command(['/usr/sbin/iptables','-w','5','-t',table,*args],optional)
 def policy():
     p=decode(read(HERE/'services-policy.json'));require(p['schemaVersion']==1 and p['capability']=='services-v1' and p['root']==str(ROOT))
+    # Only used to audit and migrate owned pre-access-policy releases.
+    peer=decode(read(HERE/'peer-policy.json'))
+    p.setdefault('clientSubnet',peer['clientSubnet']);p.setdefault('dnsPort',p['reserved']['internal']['udp'][-1])
     require(read(ROOT/'owner').decode().strip()=='QPJOY_DEPLOYMENT_V1:'+p['deploymentId']);return p
 def exact(value,keys): require(isinstance(value,dict) and set(value)==set(keys))
 def valid_port(value): return type(value) is int and 1<=value<=65535
@@ -137,7 +141,7 @@ def validate(data,p):
         normalized.append({'id':item['id'],'name':item['name'],'protocol':item['protocol'],'upstream':{'host':upstream['host'],'port':upstream['port'],**({'scheme':upstream['scheme']} if item['protocol']=='http' else {})},'internalPort':item['internalPort'],'domesticPort':item['domesticPort'],'access':item['access'],'enabled':item['enabled']})
     require(normalized==sorted(normalized,key=lambda item:item['id']) and digest(normalized)==data['generation'])
     return data
-def render(p,services,generation):
+def render(p,services,generation,version=3):
     published=[s for s in services if s['enabled'] and s['access']=='public'];http=[s for s in published if s['protocol']=='http']
     root=p['root'];variable='qps_'+p['suffix']+'_connection'
     lines=['# QPJoy managed application services. Only explicit public services listen on Domestic.']
@@ -156,9 +160,13 @@ def render(p,services,generation):
             lines+=['        proxy_set_header '+header+' "";' for header in ['X-MX-Ops-Token','X-MX-Identity-Gateway','X-MX-Client-IP','Forwarded','X-QP-Service-ID','X-QP-Access']]
             lines+=['        proxy_connect_timeout 10s;','        proxy_read_timeout 60s;','    }']
         lines+=['}']
-    owner='qpjoy-services:'+p['deploymentId']+':'+generation;chains=[{'name':'QPS'+p['suffix']+role+generation[:8],'table':'nat' if role in ['PR','PO'] else 'filter','role':role,'owner':owner,'rules':[]} for role in ['IN','FW','PR','PO']]
+    owner='qpjoy-services:'+p['deploymentId']+':'+generation+(':v3' if version==3 else '');chains=[{'name':'QPS'+p['suffix']+role+generation[:8]+('v3' if version==3 else ''),'table':'nat' if role in ['PR','PO'] else 'filter','role':role,'owner':owner,'rules':[]} for role in ['IN','FW','PR','PO']]
     incoming,forward,pre,post=chains;site=p['siteInterface'];iface=p['interface'];address=p['internalAddress']
     incoming['rules']=[['-p','tcp','-m','tcp','--dport',str(s['domesticPort']),'-j','ACCEPT'] for s in http]
+    if version==3:
+        for s in [s for s in services if s['enabled']]:
+            protocol='udp' if s['protocol']=='udp' else 'tcp';port=str(s['internalPort'])
+            forward['rules']+=[['-i',iface,'-o',site,'-s',p['clientSubnet'],'-d',address+'/32','-p',protocol,'-m',protocol,'--dport',port,'-j','ACCEPT'],['-i',site,'-o',iface,'-s',address+'/32','-d',p['clientSubnet'],'-p',protocol,'-m',protocol,'--sport',port,'-m','conntrack','--ctstate','ESTABLISHED,RELATED','-j','ACCEPT']]
     pre['rules']=[['-i',device,'-j','RETURN'] for device in dict.fromkeys([iface,site])]
     for s in [s for s in published if s['protocol']!='http']:
         protocol=s['protocol'];public=str(s['domesticPort']);internal=str(s['internalPort'])
@@ -209,6 +217,59 @@ def check_hooks(config):
     for hook in config['firewall']['hooks']:
         expected=['-m','comment','--comment','qpjoy-services-hook','-j',hook['chain']]
         actual=rows(hook['table'],hook['base']);require(actual and len(actual)>=hook['position'] and actual[hook['position']-1]==expected and actual.count(expected)==1,'missing-or-reordered-owned-hook')
+def access_chain(p,blocked=False):
+    name='QPA'+p['suffix']+('B' if blocked else 'D');owner='qpjoy-service-access:'+p['deploymentId']+(':blocked' if blocked else ':dns')
+    rules=[];iface=p['interface'];site=p['siteInterface'];address=p['internalAddress'];pool=p['clientSubnet']
+    if not blocked:
+        for protocol in ['tcp','udp']:
+            port=str(p['dnsPort'])
+            rules+=[['-i',iface,'-o',site,'-s',pool,'-d',address+'/32','-p',protocol,'-m',protocol,'--dport',port,'-j','ACCEPT'],['-i',site,'-o',iface,'-s',address+'/32','-d',pool,'-p',protocol,'-m',protocol,'--sport',port,'-m','conntrack','--ctstate','ESTABLISHED,RELATED','-j','ACCEPT']]
+    rules+=[['-i',iface,'-s',pool,'-j','DROP'],['-o',iface,'-d',pool,'-j','DROP'],['-m','comment','--comment',owner,'-j','RETURN']]
+    return {'name':name,'table':'filter','role':'access','owner':owner,'rules':rules}
+def access_jump(p,blocked=False): return ['-m','comment','--comment','qpjoy-service-access-block' if blocked else 'qpjoy-service-access','-j',access_chain(p,blocked)['name']]
+def ensure_access_chain(p,blocked=False):
+    chain=access_chain(p,blocked)
+    if not check_chain(chain,True):
+        ipt('filter',['-N',chain['name']])
+        for rule in chain['rules']: ipt('filter',['-A',chain['name'],*rule])
+    return chain
+def block_access(p):
+    ensure_access_chain(p,True);jump=access_jump(p,True);actual=rows('filter','FORWARD') or []
+    if jump not in actual: ipt('filter',['-I','FORWARD','1',*jump])
+    actual=rows('filter','FORWARD');require(actual[0]==jump and actual.count(jump)==1,'access-block-order')
+def ensure_access_guard(p):
+    # An immutable deny tail survives service-hook replacement. On a fresh boot
+    # create the owned forward chain before network-apply can expose its hook.
+    ensure_access_chain(p);base=p['peerGate']['forward'];actual=rows('filter',base)
+    if actual is None:
+        script=read(HERE/'network-apply.sh').decode()
+        baseline=[]
+        for line in script.splitlines():
+            if not line.strip().startswith('ipt -t filter -A '+base+' '): continue
+            tokens=shlex.split(line.strip());require(tokens[:5]==['ipt','-t','filter','-A',base] and not any('$' in value or chr(96) in value for value in tokens),'forward-rule-unconfirmed');baseline.append(tokens[5:])
+        require(len(baseline)>=2 and baseline[0]==['-m','comment','--comment',p['peerGate']['comment'],'-j',p['peerGate']['chain']] and baseline[-1][:3]==['-m','comment','--comment'] and baseline[-1][3].startswith('qpjoy:'+p['deploymentId']+':domestic:') and baseline[-1][-2:]==['-j','RETURN'],'forward-owner-unconfirmed')
+        ipt('filter',['-N',base])
+        for rule in baseline: ipt('filter',['-A',base,*rule])
+        actual=rows('filter',base)
+    require(actual and actual[0]==['-m','comment','--comment',p['peerGate']['comment'],'-j',p['peerGate']['chain']],'peer-gate-order')
+    jump=access_jump(p)
+    if jump not in actual: ipt('filter',['-I',base,'2',*jump])
+    require((rows('filter',base) or []).count(jump)==1,'access-guard-duplicate')
+def unblock_access(p):
+    # The deny tail must already be behind the lease gate before removing the
+    # temporary global blocker; no broad legacy rule may run before that tail.
+    check_chain(access_chain(p));actual=rows('filter',p['peerGate']['forward']);jump=access_jump(p)
+    require(actual and actual[0]==['-m','comment','--comment',p['peerGate']['comment'],'-j',p['peerGate']['chain']] and actual.count(jump)==1 and actual.index(jump) in [1,2],'access-guard-order')
+    if actual.index(jump)==2: require(actual[1][:4]==['-m','comment','--comment','qpjoy-services-hook'],'access-guard-preceded-by-foreign-rule')
+    blocker=access_jump(p,True);global_rules=rows('filter','FORWARD') or []
+    if blocker in global_rules:
+        require(global_rules[0]==blocker and global_rules.count(blocker)==1,'access-block-order');ipt('filter',['-D','FORWARD',*blocker])
+def check_access(p,state,config):
+    require(p.get('serviceAccess')=='published-services','access-policy-unavailable')
+    require(not state['generation'] or state.get('rendererVersion')==3,'access-renderer-unavailable')
+    check_chain(access_chain(p));actual=rows('filter',p['peerGate']['forward']);position=2 if config else 1
+    require(actual and len(actual)>position and actual[position]==access_jump(p) and actual.count(access_jump(p))==1,'access-guard-order')
+    require(access_jump(p,True) not in (rows('filter','FORWARD') or []),'access-blocked')
 def vhost(p): return pathlib.Path('/etc/nginx/conf.d/qpjoy-'+p['suffix']+'-services.conf')
 def trusted_link(path,target):
     item=path.lstat();require(stat.S_ISLNK(item.st_mode) and item.st_uid==0 and os.readlink(path)==str(target),'foreign-service-link')
@@ -218,12 +279,12 @@ def switch(path,target):
     finally:
         with contextlib.suppress(FileNotFoundError): os.unlink(temp)
 
-def state_target(state): return STATE/'releases'/(state['generation']+('-http-v2' if state.get('rendererVersion')==2 else ''))
+def state_target(state): return STATE/'releases'/(state['generation']+('-access-v3' if state.get('rendererVersion')==3 else '-http-v2' if state.get('rendererVersion')==2 else ''))
 
 def render_state(p,state):
-    require(state.get('rendererVersion') in [None,2],'unknown-service-renderer')
-    config=render(p,state['services'],state['generation'])
-    if state.get('rendererVersion')!=2:
+    require(state.get('rendererVersion') in [None,2,3],'unknown-service-renderer')
+    config=render(p,state['services'],state['generation'],3 if state.get('rendererVersion')==3 else 2)
+    if state.get('rendererVersion') not in [2,3]:
         # Preserve the exact immutable v1 bytes until an administrator upgrades them.
         config['nginx']=re.sub(r'    location @plain_http \{.*?\n    \}\n','',config['nginx'],flags=re.S).replace('    error_page 497 = @plain_http;\n','')
     return config
@@ -280,7 +341,7 @@ def conflicts(p,data,old):
                 bounds=value.split(':');require(all(x.isdigit() for x in bounds),'unknown-foreign-nat-port')
                 require(not int(bounds[0])<=s['domesticPort']<=int(bounds[-1]),'public-port-conflict')
 def publish(data,config):
-    target=state_target({**data,'rendererVersion':2})
+    target=state_target({**data,'rendererVersion':3})
     expected={'nginx.conf':config['nginx'].encode(),'firewall.json':compact(config['firewall']).encode(),'spec.json':compact(data['services']).encode()}
     if target.exists() or target.is_symlink():
         directory(target)
@@ -291,17 +352,24 @@ def publish(data,config):
         os.rename(stage,target)
     return target
 def response(p,data,status,**extra): return {'schemaVersion':1,'deploymentId':p['deploymentId'],'requestId':data['requestId'],'status':status,**extra}
+def status_snapshot(p,data,task):
+    # Hold the same deployment lock as apply/upgrade while inspecting both
+    # immutable release bytes and kernel hooks. Never report a mixed snapshot.
+    read(ROOT/'deploy.lock');fd=os.open(ROOT/'deploy.lock',os.O_RDWR|os.O_NOFOLLOW)
+    with os.fdopen(fd,'r+b') as lock:
+        fcntl.flock(lock,fcntl.LOCK_SH|fcntl.LOCK_NB)
+        saved=read(task,True)
+        if read(STATE/'pending.json',True): return response(p,data,'unknown',capability='services-v1',reason='pending-operation',task=decode(saved) if saved else None)
+        state,old=load_state(p);peer_gate(p)
+        if old: check_hooks(old)
+        check_access(p,state,old)
+        return response(p,data,'status',revision=state['revision'],generation=state['generation'],services=state['services'],capability='services-v1',publicHttp=not state['generation'] or state.get('rendererVersion') in [2,3],serviceAccess='published-services',rendererVersion=3,task=decode(saved) if saved else None)
 def accept(data):
     p=policy();validate(data,p)
     for path in [STATE,STATE/'releases',STATE/'tasks']: directory(path)
     require(read(STATE/'owner').decode().strip()=='QPJOY_SERVICES_V1:'+p['deploymentId'])
-    task=STATE/'tasks'/(data['requestId']+'.json');saved=read(task,True);pending=read(STATE/'pending.json',True)
-    if data['kind']=='services.status' and pending: return response(p,data,'unknown',capability='services-v1',reason='pending-operation',task=decode(saved) if saved else None)
-    state,old=load_state(p)
-    if data['kind']=='services.status':
-        peer_gate(p)
-        if old: check_hooks(old)
-        return response(p,data,'status',revision=state['revision'],generation=state['generation'],services=state['services'],capability='services-v1',publicHttp=not state['generation'] or state.get('rendererVersion')==2,task=decode(saved) if saved else None)
+    task=STATE/'tasks'/(data['requestId']+'.json')
+    if data['kind']=='services.status': return status_snapshot(p,data,task)
     read(ROOT/'deploy.lock');fd=os.open(ROOT/'deploy.lock',os.O_RDWR|os.O_NOFOLLOW)
     with os.fdopen(fd,'r+b') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);state,old=load_state(p);request_hash=digest(data);saved=read(task,True)
@@ -311,12 +379,15 @@ def accept(data):
                 require(state['revision']==receipt['revision'] and state['generation']==receipt['generation'],'superseded-request')
                 peer_gate(p)
                 if old: check_hooks(old)
+                check_access(p,state,old)
             return response(p,data,receipt['status'] if receipt['status']!='pending' else 'unknown',revision=receipt['revision'],generation=receipt['generation'])
         require(not read(STATE/'pending.json',True),'pending-service-operation')
         if state['generation']==data['generation'] and state['revision']==data['revision']:
+            peer_gate(p)
             if old: check_hooks(old)
+            check_access(p,state,old)
             return response(p,data,'applied',revision=state['revision'],generation=state['generation'],reused=True)
-        require(state['revision']==data['expectedRevision'],'revision-conflict');peer_gate(p)
+        require(state['revision']==data['expectedRevision'],'revision-conflict');peer_gate(p);check_access(p,state,old)
         if old: check_hooks(old)
         conflicts(p,data,state);config=render(p,data['services'],data['generation'])
         if data['kind']=='services.plan': return response(p,data,'planned',revision=data['revision'],generation=data['generation'])
@@ -339,7 +410,8 @@ def accept(data):
                         if text and all('"nginx"' in line for line in text.splitlines()): ready=True;break
                         time.sleep(.1)
                     require(ready,'nginx-listener-missing')
-            new={'schemaVersion':1,'deploymentId':p['deploymentId'],'requestId':data['requestId'],'revision':data['revision'],'generation':data['generation'],'services':data['services'],'rendererVersion':2}
+            new={'schemaVersion':1,'deploymentId':p['deploymentId'],'requestId':data['requestId'],'revision':data['revision'],'generation':data['generation'],'services':data['services'],'rendererVersion':3}
+            check_access(p,new,config)
             atomic(STATE/'state.json',compact(new).encode());record['status']='applied';atomic(task,compact(record).encode());os.unlink(STATE/'pending.json')
             return response(p,data,'applied',revision=data['revision'],generation=data['generation'])
         except Exception:
@@ -360,6 +432,7 @@ def accept(data):
             record['status']=outcome;atomic(task,compact(record).encode());return response(p,data,outcome,revision=data['revision'],generation=data['generation'])
 def restore():
     p=policy()
+    block_access(p);ensure_access_guard(p)
     if not STATE.exists() and not STATE.is_symlink():
         stage=pathlib.Path(tempfile.mkdtemp(prefix='.services-state-',dir=ROOT));os.chmod(stage,0o700)
         try:
@@ -369,7 +442,10 @@ def restore():
     directory(STATE);require(read(STATE/'owner').decode().strip()=='QPJOY_SERVICES_V1:'+p['deploymentId'])
     require(not read(STATE/'pending.json',True),'pending-service-operation')
     state,config=load_state(p)
+    require(not state['generation'] or state.get('rendererVersion')==3,'access-upgrade-required')
+    unblock_access(p)
     if config: create_chains(config);detach(config);attach(p,config);check_hooks(config)
+    peer_gate(p);check_access(p,state,config)
 def interrupted(signum,frame): raise InterruptedError('services-interrupted')
 if __name__=='__main__':
     for name in ['SIGINT','SIGTERM','SIGHUP']:
@@ -377,5 +453,7 @@ if __name__=='__main__':
         if value is not None: signal.signal(value,interrupted)
     require(os.geteuid()==0)
     if sys.argv[1:]==['--restore']: restore()
+    elif sys.argv[1:]==['--guard']: p=policy();block_access(p);ensure_access_guard(p)
+    elif sys.argv[1:]==['--block']: block_access(policy())
     else: raise ValueError('services-require-fixed-dispatcher')
 `;

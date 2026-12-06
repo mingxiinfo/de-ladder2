@@ -2,7 +2,7 @@ export const networkEvidenceMaxAgeMs=30000;
 const definitions=[
   ['profile','连接资料','已核对连接资料的结构、部署范围和证书信任。','如入口已迁移，请重新配对或向管理员取得新的连接资料。'],
   ['identity','公网身份入口','尚未请求公网身份入口。','登录时会检查已配置的 HTTPS 入口。'],
-  ['account','账号与访问授权','尚未登录并核对 H2I 权限。','使用此部署的账号密码登录。'],
+  ['account','设备与访问授权','尚未验证设备或访问权限。','输入设备码与设备密码，或使用兼容账号登录。'],
   ['preparation','本机网络组件','尚未准备本机网络组件。','登录后点击连接，并完成系统授权。'],
   ['lease','网络租约','尚未取得有效网络租约。','先登录并连接此部署。'],
   ['domestic','Domestic 同步','尚未确认公网服务器已应用本设备的连接配置。','先完成租约申请，再同步 Domestic。'],
@@ -23,15 +23,15 @@ export function diagnosticFailure(error,id){
   const code=error?.code??error?.cause?.code,status=error?.status;
   if(['CERT_HAS_EXPIRED','CERT_NOT_YET_VALID','DEPTH_ZERO_SELF_SIGNED_CERT','SELF_SIGNED_CERT_IN_CHAIN','UNABLE_TO_VERIFY_LEAF_SIGNATURE','UNABLE_TO_GET_ISSUER_CERT_LOCALLY','ERR_TLS_CERT_ALTNAME_INVALID'].includes(code))return {
     message:'HTTPS 证书校验失败，未信任此次连接。',action:'核对电脑时间、入口域名与证书；私有 CA 部署请向管理员重新取得可信连接资料。不要关闭证书校验。'};
-  if(status===401)return {message:'账号验证失败或登录已过期。',action:'核对本部署的账号密码并重新登录；这不是 SSH 密码或运维 Token。'};
-  if(status===403)return {message:'当前操作没有获得服务器授权。',action:'请管理员核对账号的 H2I 权限和网络访问授权，再重新登录。'};
+  if(status===401)return {message:'访问验证失败或会话已过期。',action:'重新输入目标设备的连接密码；使用兼容登录时核对账号密码。无需提供 SSH 密码或运维 Token。'};
+  if(status===403)return {message:'当前操作没有获得服务器授权。',action:'请目标电脑的管理员核对设备密码是否已更换或关闭，以及服务访问授权。'};
   if(['ETIMEDOUT','ETIMEOUT','ECONNREFUSED','ECONNRESET','ENETUNREACH','EHOSTUNREACH','ENOTFOUND','EAI_AGAIN'].includes(code)||['TimeoutError','AbortError'].includes(error?.name))return {
     message:id==='identity'?'无法完成公网身份入口连接。':'本阶段的网络请求未完成，无法确认当前结果。',action:'检查本机网络、入口域名解析及 Domestic 公网端口；网络恢复后重新检查。'};
   if(Number.isInteger(status)&&status>=500)return {message:'服务器暂时无法完成本阶段请求。',action:'稍后重试；持续失败时请管理员检查 Domestic 回源、站点隧道和身份服务。'};
   if(id==='preparation')return {message:'本机网络组件未准备就绪。',action:'完成系统管理员授权，核对 WireGuard 组件；如上次异常退出，请先清理本部署的旧连接。'};
   if(id==='lease')return {message:'网络租约未通过校验或续期。',action:'断开后重新连接；持续失败时请管理员检查账号授权与客户端地址池。'};
   if(id==='domestic')return {message:'未确认 Domestic 已应用本设备的连接配置。',action:'请管理员检查 Domestic 同步任务和站点连接，再重试连接。'};
-  if(id==='account')return {message:'账号授权响应未通过校验。',action:'请核对入口属于当前部署，并让管理员检查身份服务和 H2I 授权。'};
+  if(id==='account')return {message:'访问授权响应未通过校验。',action:'请核对入口属于目标部署，并让管理员检查设备连接与服务访问授权。'};
   return {message:'本阶段检查未完成，当前状态不能确认。',action:definitions.find(value=>value[0]===id)?.[3]??'重新检查；持续失败时请联系管理员。'};
 }
 export function freshNetworkEvidence(evidence,now){

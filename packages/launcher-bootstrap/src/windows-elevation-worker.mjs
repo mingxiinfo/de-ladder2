@@ -23,7 +23,7 @@ export function validateRuntimeRequest(message) {
   if (message.method === 'pairing') {
     const input = message.args[0];
     if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !['action', 'expectedRevision'].includes(key))
-        || !['status', 'create', 'revoke'].includes(input.action) || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1) throw elevationError('配对请求无效。', 400);
+        || !['status', 'create', 'revoke', 'device-status', 'device-rotate', 'device-revoke'].includes(input.action) || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1) throw elevationError('配对请求无效。', 400);
   }
   if (message.method === 'serviceTask' && (typeof message.args[0] !== 'string' || !/^[A-Za-z0-9-]{8,80}$/.test(message.args[0]))) throw elevationError('服务任务标识无效。', 400);
   if (message.method === 'adminToken') {

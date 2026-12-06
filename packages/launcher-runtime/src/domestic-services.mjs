@@ -69,10 +69,15 @@ export function renderDomesticServices(input, services) {
       `        proxy_set_header X-Forwarded-Proto ${location === '/' ? 'https' : 'http'};`, '        proxy_set_header X-Forwarded-For $remote_addr;', '        proxy_set_header X-Real-IP $remote_addr;',
       ...['X-MX-Ops-Token', 'X-MX-Identity-Gateway', 'X-MX-Client-IP', 'Forwarded', 'X-QP-Service-ID', 'X-QP-Access'].map(header => `        proxy_set_header ${header} "";`),
       '        proxy_connect_timeout 10s;', '        proxy_read_timeout 60s;', '    }']), '}']), ''].join('\n');
-  const tag = checked.generation.slice(0, 8), owner = `qpjoy-services:${profile.deploymentId}:${checked.generation}`;
+  const tag = checked.generation.slice(0, 8) + 'v3', owner = `qpjoy-services:${profile.deploymentId}:${checked.generation}:v3`;
   const chains = ['IN', 'FW', 'PR', 'PO'].map(role => ({ name: `QPS${suffix}${role}${tag}`, table: ['PR', 'PO'].includes(role) ? 'nat' : 'filter', role, owner, rules: [] }));
   const [incoming, forward, prerouting, postrouting] = chains;
   incoming.rules = http.map(service => ['-p', 'tcp', '-m', 'tcp', '--dport', String(service.domesticPort), '-j', 'ACCEPT']);
+  for (const service of checked.services.filter(item => item.enabled)) {
+    const protocol = service.protocol === 'udp' ? 'udp' : 'tcp', port = String(service.internalPort), address = profile.network.internalAddress;
+    forward.rules.push(['-i', iface, '-o', site, '-s', profile.network.clientSubnet, '-d', `${address}/32`, '-p', protocol, '-m', protocol, '--dport', port, '-j', 'ACCEPT'],
+      ['-i', site, '-o', iface, '-s', `${address}/32`, '-d', profile.network.clientSubnet, '-p', protocol, '-m', protocol, '--sport', port, '-m', 'conntrack', '--ctstate', 'ESTABLISHED,RELATED', '-j', 'ACCEPT']);
+  }
   prerouting.rules = [...new Set([iface, site])].map(device => ['-i', device, '-j', 'RETURN']);
   for (const service of published.filter(item => item.protocol !== 'http')) {
     const protocol = service.protocol, publicPort = String(service.domesticPort), internalPort = String(service.internalPort), address = profile.network.internalAddress;

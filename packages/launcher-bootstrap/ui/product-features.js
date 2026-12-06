@@ -1,7 +1,7 @@
 /** Optional 1.0 tools share the console's authenticated API and saved deployment. */
-export function mountProductFeatures({ api, getState, isConnected = () => true, isPairingView, readProfile, ensureElevation, openServices, showError }) {
+export function mountProductFeatures({ api, getState, isConnected = () => true, isPairingView, readProfile, ensureElevation, openServices, publishDemo, showError }) {
   const $ = id => document.getElementById(id);
-  let working = false, pairing = null, pairingRevision = null, expiryTimer, view = 'setup';
+  let working = false, pairing = null, pairingRevision = null, view = 'setup';
   let dnsGeneration = 0, domainSignature = '';
   let demoPortDirty = false, observedDemoPort, demoMessage = '';
   let pairingGeneration = 0, pairingVisible = false;
@@ -10,9 +10,12 @@ export function mountProductFeatures({ api, getState, isConnected = () => true, 
     $('pairing-origin').textContent = pairing?.origin || '';
     $('pairing-code').textContent = pairing?.deviceCode?.replace(/(\d{3})(?=\d)/g, '$1 ') || '';
     $('pairing-password').textContent = pairing?.password || '';
+    $('pairing-password-state').textContent = pairing?.password ? '请保存此密码；关闭显示不会更换密码。' : pairing?.active ? '密码已设置。不会自动更换；忘记时请手动更换。' : '尚未开启设备密码连接。';
+    $('create-pairing').textContent = pairing?.active ? '手动更换密码' : '开启设备密码连接';
     $('revoke-pairing').disabled = working || !isConnected() || !pairing?.active;
   };
-  const clearPairing = () => { clearTimeout(expiryTimer); if (pairing) pairing.password = ''; pairing = null; pairingRevision = null; displayPairing(); };
+  const clearPassword = () => { if (pairing) pairing.password = ''; displayPairing(); };
+  const clearPairing = () => { clearPassword(); pairing = null; pairingRevision = null; displayPairing(); };
   async function pairingAction(action) {
     if (working || !isConnected()) return;
     const generation = ++pairingGeneration;
@@ -20,21 +23,24 @@ export function mountProductFeatures({ api, getState, isConnected = () => true, 
     try {
       await ensureElevation({ purpose: 'administration' });
       const revision = getState()?.revision;
-      const result = await api('/api/runtime/pairing', 'POST', { action, expectedRevision: revision });
+      const result = await api('/api/runtime/pairing', 'POST', { action: 'device-' + action, expectedRevision: revision }, { timeoutMs: 45_000 });
       clearPairing();
-      if (action === 'create' && generation === pairingGeneration && isConnected() && pairingVisible && getState()?.revision === revision) {
+      if (generation === pairingGeneration && isConnected() && pairingVisible && getState()?.revision === revision) {
         pairing = result; pairingRevision = revision;
-        expiryTimer = setTimeout(() => { clearPairing(); $('pairing-status').textContent = '连接码已过期，请重新生成。'; }, Math.max(0, Date.parse(result.expiresAt) - Date.now()));
       }
       if (!pairing && result.password) result.password = '';
-      $('pairing-status').textContent = action !== 'create' ? '连接码已撤销。' : pairing
-        ? '连接码已生成。配对只传递连接资料，内网访问仍需登录账号。'
-        : '页面或连接状态已变化，本次密码不再显示。请重新生成连接码，或撤销本次连接码。';
+      $('pairing-status').textContent = !pairing ? '页面或连接状态已变化，密码显示已清除。密码不会自动更换；请重新查看设备状态。'
+        : result.peerRevocation?.status === 'pending' ? '密码设置已保存；旧连接断开尚待确认，请点击“刷新状态”重试确认。'
+        : action === 'revoke' ? '设备密码连接已关闭，旧连接授权已撤销。已发布的公网服务仍可按原地址访问。'
+        : action === 'rotate' ? '设备密码已设置。其他电脑凭设备码和此密码，只能连接本机明确发布的服务端口。'
+        : result.ready === false || result.available === false ? '需先升级公网服务组件，确认发布端口隔离已生效，才能开启设备密码连接。'
+        : result.active ? '设备密码连接已开启。密码仅在手动更换时改变。' : '设备密码连接未开启。';
     } catch (error) { $('pairing-status').textContent = error.message; showError(error); }
     finally { working = false; update(getState(), view); }
   }
-  $('create-pairing').addEventListener('click', () => pairingAction('create'));
+  $('create-pairing').addEventListener('click', () => pairingAction('rotate'));
   $('revoke-pairing').addEventListener('click', () => pairingAction('revoke'));
+  $('refresh-pairing').addEventListener('click', () => pairingAction('status'));
   $('open-connect').addEventListener('click', () => {
     if (/Electron\//.test(navigator.userAgent)) window.open('qp-tunnel://connect');
     else showError(new Error('请在 QP Tunnel 桌面应用中选择“连接其他设备”；浏览器不能创建系统网络隧道。'));
@@ -42,18 +48,33 @@ export function mountProductFeatures({ api, getState, isConnected = () => true, 
   $('setup-open-connect').addEventListener('click', () => $('open-connect').click());
   async function demoAction(action) {
     if (working || !isConnected()) return;
+    if (action === 'start' && publishDemo && !(getState()?.profile && getState()?.runtime?.status?.profileRevision)) {
+      showError(new Error('请先完成本机与公网服务器部署，再启动公网测试。')); return;
+    }
     const input = $('demo-port-input');
     if (action !== 'stop' && !input.reportValidity()) return;
-    const body = action === 'stop' ? {} : { port: input.value === '' ? 0 : Number(input.value) };
-    demoMessage = '';
+    const body = action === 'stop' || action === 'start' && input.value === '' ? {} : { port: input.value === '' ? 0 : Number(input.value) };
+    demoMessage = action === 'start' ? '正在准备测试服务，必要时请确认系统授权窗口…' : action === 'restart' ? '正在更新测试端口和公网映射…' : '正在关闭测试服务及其映射…';
     working = true; update(getState(), view);
     try {
-      const demo = await api('/api/demo/' + action, 'POST', body);
+      if (getState()?.profile && getState()?.runtime?.status?.profileRevision) await ensureElevation({ purpose: 'administration' });
+      let demo = await api('/api/demo/' + action, 'POST', body, { timeoutMs: 120_000 });
       if (getState()) getState().demo = demo;
+      if (publishDemo && (action === 'start' || action === 'restart' && demo.publication?.state !== 'published')) {
+        demoMessage = '正在应用 Demo 公网映射…'; update(getState(), view);
+        demo = await publishDemo(demo);
+        if (getState()) getState().demo = demo;
+      }
       if (demo.running) { input.value = String(demo.port); observedDemoPort = demo.port; demoPortDirty = false; }
-      if (action === 'restart') demoMessage = '测试端口已应用。请点击“配置 Demo 公网端口”，更新映射的业务端口并核对 Domestic 放行规则。';
+      demoMessage = '';
     }
-    catch (error) { demoMessage = error.message; showError(error); }
+    catch (error) {
+      demoMessage = error.message; showError(error);
+      if (action === 'start' && error.code === 'DEMO_PORT_IN_USE') {
+        try { await openServices({ ...getState().demo, port: body.port || getState().demo?.savedPort }); }
+        catch (configurationError) { showError(configurationError); }
+      }
+    }
     finally { working = false; update(getState(), view); }
   }
   $('demo-port-input').addEventListener('input', () => { demoPortDirty = true; demoMessage = ''; update(getState(), view); });
@@ -89,49 +110,64 @@ export function mountProductFeatures({ api, getState, isConnected = () => true, 
         : `请在 DNS 服务商设置 ${host} → ${target}（${/^\d+\.\d+\.\d+\.\d+$/.test(target) ? 'A' : target.includes(':') ? 'AAAA' : 'CNAME'} 记录），目标应为 Domestic 的公网地址。`) + (profile.access.tls.mode === 'letsencrypt' ? ' 云安全组与防火墙需开放 TCP 80，供签发及续期使用。' : '');
   }
   function update(state, nextView) {
-    const connected = isConnected(), blocked = working || !connected;
+    const connected = isConnected(), blocked = working || !connected || state?.demo?.publication?.busy === true;
     const nextPairingVisible = isPairingView ? isPairingView() : nextView === 'overview';
     if (view !== nextView || pairingVisible && !nextPairingVisible || !connected) {
       pairingGeneration++;
-      if (pairing) $('pairing-status').textContent = '连接码已隐藏。如需分享请重新生成，或撤销已有连接码。';
-      clearPairing();
+      if (pairing?.password) $('pairing-status').textContent = '密码显示已隐藏，原密码仍有效；只会在你手动更换时改变。';
+      clearPassword();
     }
     view = nextView;
     pairingVisible = nextPairingVisible;
-    if (pairing && (pairingRevision !== state?.revision || Date.parse(pairing.expiresAt) <= Date.now())) {
-      clearPairing(); $('pairing-status').textContent = '连接码已过期或部署已变化，请重新生成。';
+    if (pairing && pairingRevision !== state?.revision) {
+      clearPairing(); $('pairing-status').textContent = '部署已变化，请重新读取设备信息。';
     }
     const deployed = Boolean(state?.runtime?.status?.profileRevision && state?.profile);
-    $('create-pairing').disabled = blocked || !deployed || state?.profile?.access.tls.mode !== 'letsencrypt';
+    $('create-pairing').disabled = blocked || !deployed;
+    $('refresh-pairing').disabled = blocked || !deployed;
     $('pairing-help').textContent = state?.profile?.access.tls.mode === 'letsencrypt'
-      ? '自建部署首次填写公网入口，再输入设备码和一次性数字密码；无需传递文件。配对后使用现有账号登录内网。'
-      : '免文件配对需要可信公网 HTTPS 域名；IP / 私有 CA 部署请使用下方连接资料文件。';
+      ? '另一台电脑首次填写公网入口，再输入本机设备码和设备密码。无需注册账号；仅可访问你明确发布的服务。'
+      : 'IP / 私有证书入口：另一台电脑首次导入下方连接资料，确认服务器身份；之后使用设备码和设备密码连接。';
     displayPairing();
     // Revocation remains available after the plaintext password has been cleared.
     $('revoke-pairing').disabled = blocked || !deployed;
     const demo = state?.demo;
     const portInput = $('demo-port-input');
-    if (demo?.running && observedDemoPort !== demo.port) {
-      if (!demoPortDirty) portInput.value = String(demo.port);
-      observedDemoPort = demo.port;
+    const selectedPort = demo?.running ? demo.port : demo?.savedPort;
+    if (selectedPort && observedDemoPort !== selectedPort) {
+      if (!demoPortDirty) portInput.value = String(selectedPort);
+      observedDemoPort = selectedPort;
     }
     const pendingPort = demo?.running && (portInput.value === '' || Number(portInput.value) !== demo.port || !portInput.validity.valid);
     portInput.disabled = blocked;
     $('demo-apply-port').hidden = !demo?.running;
     $('demo-apply-port').disabled = blocked || !pendingPort;
-    $('demo-start').disabled = blocked || demo?.running === true; $('demo-stop').disabled = blocked || !demo?.running; $('demo-map').disabled = blocked || !demo?.running || !deployed;
+    $('demo-start').textContent = demo?.running && demo?.publication?.state !== 'published' ? '重新发布 Demo' : '启动并发布 Demo';
+    $('demo-start').disabled = blocked || demo?.running === true && demo?.publication?.state === 'published'; $('demo-stop').disabled = blocked || !demo?.running; $('demo-map').disabled = blocked || !demo?.running || !deployed;
     $('demo-map').disabled ||= Boolean(pendingPort);
     $('demo-details').hidden = !connected || !demo?.running;
     $('demo-url').textContent = demo?.url || ''; $('demo-port').textContent = demo?.port || ''; $('demo-instance').textContent = demo?.instanceId || '';
+    const publication = demo?.publication;
     $('demo-status').textContent = !connected ? '控制台连接中断，测试服务状态待确认。重连后可继续操作。' : demoMessage || (demo?.running
-      ? pendingPort ? `端口修改尚未应用，测试服务仍在 ${demo.port} 运行。请先应用端口，再配置公网映射。` : '测试服务运行中。配置公网映射后，请从另一网络访问公网地址并核对实例标识。'
+      ? pendingPort ? `修改尚未应用，测试服务仍在 ${demo.port} 运行。应用端口后会同步更新映射。`
+        : publication?.state === 'published' ? publication.applied?.access === 'h2i' ? '映射已应用，仅允许已连接设备访问。可在端口设置中改为公网访问。' : '公网映射已应用，请通过下方地址从另一网络验证。'
+        : publication?.error?.message || '本机测试服务运行中，公网映射尚未确认。可打开端口设置处理后重试发布。'
       : '尚未启动。');
-    $('demo-domestic-guidance').textContent = '公网测试前，请在 Domestic 云服务器的安全组和主机防火墙放行所选公网端口（TCP）。'
-      + (demo?.running ? `新建映射默认 TCP ${demo.port}；如已修改公网端口，以“服务端口”页的 Domestic 端口为准。` : '具体端口以“服务端口”页的 Domestic 端口为准。');
+    $('demo-public-details').hidden = !connected || !demo?.running || !publication?.publicUrl || publication.state !== 'published';
+    $('demo-public-url').textContent = publication?.publicUrl || '';
+    try {
+      const url = new URL(publication?.publicUrl);
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw new Error();
+      $('demo-public-url').href = url.href;
+    } catch { $('demo-public-url').removeAttribute('href'); }
+    $('demo-domestic-guidance').textContent = publication?.state === 'published' && publication.applied?.access === 'h2i' ? '此 Demo 未开放公网入口，访问范围以端口设置为准。' : '公网测试前，请在 Domestic 云服务器的安全组和主机防火墙放行所选公网端口（TCP）。'
+      + (demo?.running ? `本次使用 TCP ${publication?.service?.domesticPort ?? demo.port}。` : '具体端口以“发布服务”中的公网端口为准。');
     const service = state?.runtime?.service?.status, phase = state?.runtime?.status;
     const running = service?.ready === true || phase?.phase === 'ready';
     $('device-summary').textContent = `${state?.device?.name || '这台电脑'}${state?.device?.id ? ' · ' + state.device.id : ''} · ${!connected ? '控制台已断开，后台状态待确认' : running ? '后台运行中' : service?.state === 'Stopped' ? '后台已停止' : '后台状态待确认'}`;
   }
-  window.addEventListener('pagehide', () => { pairingGeneration++; clearPairing(); });
+  const hidePassword = () => { pairingGeneration++; clearPassword(); };
+  window.addEventListener('pagehide', hidePassword);
+  window.qpWorkspace?.onDeactivate?.(hidePassword);
   return { update, formChanged };
 }

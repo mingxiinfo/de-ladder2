@@ -1,15 +1,34 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {createNativeH2iClient} from '../src/client.mjs';import {importClientProfile} from '../src/profile.mjs';import {checkedSnapshot,applyWithLauncherEngine} from '../src/engine.mjs';import {fixture,networkSession} from './helpers.mjs';
-function setup(imported,{principal={kind:'user',userId:'user-1'},sessionUser='user-1',tokenLifetime=1000,releaseStatus=200,responseStatuses={}}={}){
+function setup(imported,{principal={kind:'user',userId:'user-1'},sessionUser='user-1',tokenLifetime=1000,releaseStatus=200,responseStatuses={},sessionProvider='local-password',sessionRole='admin',sessionCanManage=false}={}){
   let now=Date.now();const calls=[],session=networkSession(),api={enrollLease:async input=>{calls.push({renew:input});return {...session.lease,expiresAt:new Date(now+180*86400000).toISOString()};}};
   const core={createLauncherClient:()=>api,createLauncherNetworkSession:async(_api,input)=>{calls.push({enroll:input});return session;},routePlanFromSnapshot:()=>session.routePlan};
   const fetchImpl=async(url,options)=>{calls.push({url,options});let value;
     if(url.endsWith('/oauth/token'))value={token:{access_token:'never-render-this',token_type:'Bearer',auth_provider:'local-password',audience:'mx-sdk',subject:'user:user-1',principal,expires_at:new Date(now+tokenLifetime).toISOString()}};
-    else if(url.endsWith('/mincave/session'))value={allowed:true,userId:sessionUser,authProvider:'local-password',role:'admin',canManage:false,applications:[{id:'wiki',name:'Wiki',url:'https://wiki.internal'},{id:'bad',name:'bad',url:'javascript:bad()'}]};
+    else if(url.endsWith('/mincave/session'))value={allowed:true,userId:sessionUser,authProvider:sessionProvider,role:sessionRole,canManage:sessionCanManage,applications:[{id:'wiki',name:'Wiki',url:'https://wiki.internal'},{id:'bad',name:'bad',url:'javascript:bad()'}]};
     else if(url.endsWith('/sync'))value={domesticPeerSync:{status:'passed',execution:'executed'}};else value={released:true};const status=responseStatuses[new URL(url).pathname]??(url.endsWith('/release')?releaseStatus:200);return {ok:status<300,status,json:async()=>value};};
   return {calls,core,session,api,client:createNativeH2iClient({imported,core,wireguard:{},fetchImpl,now:()=>now}),expire(){now+=2000;},advance(ms){now+=ms;}};
 }
 test('password token stays private, local admin read access works, service account or mismatched subject fails',async t=>{const f=await fixture(t),imported=importClientProfile(f.profile),s=setup(imported);const state=await s.client.login('admin','password');assert.equal(state.authenticated,true);assert.equal(state.access.canManage,false);assert.equal(state.access.applications.length,1);assert.ok(!JSON.stringify(state).includes('never-render'));assert.equal(JSON.parse(s.calls[0].options.body).grant_type,'password');await assert.rejects(setup(imported,{principal:{kind:'service'}}).client.login('admin','password'),/valid local/);await assert.rejects(setup(imported,{sessionUser:'other-user'}).client.login('admin','password'),/does not match/);});
+
+const deviceToken=()=>({access_token:'device-secret-never-render',token_type:'Bearer',auth_provider:'native-device',audience:'mx-sdk',subject:'user:user-1',
+  principal:{kind:'user',userId:'user-1',roles:['native-device-access'],scopes:['auth.read']},scope:'auth.read',expires_at:new Date(Date.now()+3600000).toISOString()});
+test('device sessions are checked against live access without an account login, network mutation or token in state',async t=>{
+  const f=await fixture(t),responseStatuses={},s=setup(importClientProfile(f.profile),{sessionProvider:'native-device',sessionRole:'employee',responseStatuses});
+  const view=await s.client.authenticateDeviceSession(deviceToken());assert.equal(view.authenticated,true);assert.equal(view.authKind,'device');assert.equal(view.network,null);assert.equal(view.leasePending,false);
+  assert.deepEqual(s.calls.map(call=>new URL(call.url).pathname),['/internal/v1/mincave/session']);assert.equal(JSON.stringify(view).includes('device-secret'),false);
+  responseStatuses['/internal/v1/mincave/session']=403;await assert.rejects(s.client.refreshAccess(),{status:403});assert.equal(s.client.state().authenticated,false);assert.equal(s.client.state().authKind,null);
+});
+test('device authentication rejects broad, wrong-provider, expired and long-lived tokens and mismatched live sessions',async t=>{
+  const f=await fixture(t),imported=importClientProfile(f.profile);
+  for(const patch of [{scope:'auth.read sdk.user.write'},{auth_provider:'local-password'},{audience:'other'},{subject:'user:other'},
+    {principal:{kind:'user',userId:'user-1',roles:['mx-admin']}},{expires_at:new Date(0).toISOString()},{expires_at:new Date(Date.now()+30*86400000).toISOString()}]){
+    const s=setup(imported,{sessionProvider:'native-device',sessionRole:'employee'});await assert.rejects(s.client.authenticateDeviceSession({...deviceToken(),...patch}),/restricted/);assert.equal(s.client.state().authenticated,false);assert.equal(s.calls.length,0);
+  }
+  for(const options of [{sessionProvider:'local-password'},{sessionRole:'admin'},{sessionCanManage:true},{sessionUser:'another'}]){
+    const s=setup(imported,{sessionProvider:'native-device',sessionRole:'employee',...options});await assert.rejects(s.client.authenticateDeviceSession(deviceToken()),/does not match/);assert.equal(s.client.state().authenticated,false);
+  }
+});
 
 test('expired or revoked full sessions clear cached access, while resource denial and transport failure preserve login',async t=>{
   const f=await fixture(t),responseStatuses={},s=setup(importClientProfile(f.profile),{responseStatuses});

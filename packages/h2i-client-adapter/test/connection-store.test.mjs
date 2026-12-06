@@ -13,9 +13,11 @@ test('stores only normalized public configuration, restores the selected connect
   const f=await fixture(t),file=join(f.dir,'connections.json');let time=Date.now();const store=createConnectionStore({directory:f.dir,now:()=>time});
   assert.deepEqual(await store.load(),{currentId:null,connections:[],error:null});
   const value=structuredClone(f.profile);value.password='fixture-password';value.token='fixture-token';value.network.privateKey='fixture-private';value.trust.otp='fixture-code';
+  value.deviceAccess={deviceCode:'123456789',accessScope:'published-services',password:'fixture-password',token:'fixture-token'};
   const normalized=importClientProfile(value);await store.save({...normalized,password:'fixture-password'});
   const text=await readFile(file,'utf8');for(const secret of ['fixture-password','fixture-token','fixture-private','fixture-code','access_token','PRIVATE KEY'])assert.equal(text.includes(secret),false);
   assert.equal(JSON.parse(text).entries[0].caPem,normalized.caPem);assert.deepEqual(store.get(connectionId(normalized)).imported.profile,normalized.profile);
+  const restarted=createConnectionStore({directory:f.dir});await restarted.load();assert.deepEqual(restarted.get(connectionId(normalized)).imported.profile.deviceAccess,{deviceCode:'123456789',accessScope:'published-services'});
   for(let i=0;i<=connectionLimit;i++){time++;await store.save(connection(f,i));}
   assert.equal(store.list().length,connectionLimit);assert.equal(store.list().at(-1).deploymentId,'device-1');
   const previous=connection(f,3);time++;await store.select(connectionId(previous));assert.equal(store.list()[0].deploymentId,'device-3');

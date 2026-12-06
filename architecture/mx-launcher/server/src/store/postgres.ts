@@ -1,3 +1,4 @@
+import { changeNativeDeviceAccess, type NativeDeviceAccessInput, type NativeDeviceAccessResult, type NativeDeviceCredential } from './native-device.js';
 import { defaultMinCaveWorkspace, changeMinCaveWorkspace, mincaveMemberAppGrant, type MinCaveWorkspace, type MinCaveWorkspaceChange } from '../lib/mincave-workspace.js';
 import { mincaveDeviceKey, mergeMinCaveDevices, observeMinCaveDevice, type MinCaveDevice, type MinCaveDeviceInput } from '../lib/mincave-devices.js';
 import { admitMinCave, changeMinCaveMember, assertMinCaveTransition, type MinCaveMember, type MinCaveAdmission, type MinCaveMemberChange } from '../lib/mincave-access.js';
@@ -407,6 +408,7 @@ type RecordKind =
   | 'iam-service-account-credential'
   | 'system-subscription-publication'
   | 'iam-token'
+  | 'native-device-access'
   | 'feishu-authorization-transaction'
   | 'authentication-rate-limit'
   | 'dns-policy'
@@ -2291,6 +2293,8 @@ export class PostgresStore implements PlatformStore {
   }
 
   async issueUserCenterToken(input: IssueTokenInput): Promise<UserCenterIssuedToken> {
+    if (input.subjectKind === 'user' && (await this.getUserCenterUserIdentity(input.subjectId))?.nativeDevice)
+      throw new Error('Device tokens require device password verification');
     if (input.subjectKind === 'service-account') {
       return this.issueServiceAccountTokenWithLifecycleLock(input);
     }
@@ -2325,6 +2329,27 @@ export class PostgresStore implements PlatformStore {
       }
     });
     return issued;
+  }
+
+  async nativeDeviceAccess(input: NativeDeviceAccessInput): Promise<NativeDeviceAccessResult> {
+    return this.dataSource.transaction(async manager => {
+      // Same lock as lease admission: rotation cannot miss a lease admitted concurrently.
+      await this.lockLauncherProductNetwork(manager, 'mx-h2i');
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))',
+        [`mx-launcher:${this.config.environment}:native-device`, input.deploymentId]);
+      const records = manager.getRepository(PlatformRecordEntity);
+      const credential = (await records.findOneBy({ kind: 'native-device-access', id: input.deploymentId,
+        environment: this.config.environment }))?.data as unknown as NativeDeviceCredential | undefined;
+      const [users, tokens, leases, accesses] = await Promise.all([
+        this.listRecordsFrom<UserCenterUser>(records, 'iam-user'),
+        this.listRecordsFrom<UserCenterTokenRecord>(records, 'iam-token'),
+        this.listRecordsFrom<LauncherNetworkLease>(records, 'launcher-network-lease'),
+        this.listRecordsFrom<LauncherProductUserAccess>(records, 'launcher-product-user-access')
+      ]);
+      const { result, writes } = changeNativeDeviceAccess(this.config, input, { credential: credential ?? null, users, tokens, leases, accesses });
+      for (const write of writes) await this.saveRecordTo(records, write.kind, write.id, write.value, this.config.siteId);
+      return result;
+    });
   }
 
   private async issueServiceAccountTokenWithLifecycleLock(
@@ -2490,7 +2515,7 @@ export class PostgresStore implements PlatformStore {
     const token = input.token?.trim() ?? '';
     const record = token ? await this.getRecord<UserCenterTokenRecord>('iam-token', hashToken(token)) : null;
     const principal = record ? await this.principalForSubject(record.subjectKind, record.subjectId) : null;
-    const user = record?.subjectKind === 'user' && record.appId
+    const user = record?.subjectKind === 'user'
       ? await this.getUserCenterUserIdentity(record.subjectId) : null;
     const result = introspectUserCenterToken(this.config, input, record, principal, user)
       ?? introspectShadowToken(this.config, input);

@@ -1,0 +1,101 @@
+import { app, BrowserWindow } from 'electron';
+import assert from 'node:assert/strict';
+import { join, resolve, isAbsolute } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { writeFile } from 'node:fs/promises';
+import { startWorkspace } from '../../h2i-client-adapter/electron/workspace.mjs';
+import { createInternalController } from '../electron/internal.mjs';
+import { createConnectController } from '../../h2i-client-adapter/electron/connect-controller.mjs';
+
+const root = fileURLToPath(new URL('../../../', import.meta.url));
+const output = process.argv[2], node = process.argv[3];
+if (!output || !node || !isAbsolute(output) || !isAbsolute(node)) throw new Error('Provide isolated output and a real Node executable.');
+let publications = 0, connections = 0;
+const wait = async (check, label) => { for (let count = 0; count < 100; count++) { if (await check()) return; await new Promise(resolve => setTimeout(resolve, 50)); } throw new Error(label); };
+const workspace = await startWorkspace({ runtimeMode: { packaged: false }, initialRoute: 'connect', smokeOutput: resolve(output), show: false,
+  createConnectionController: async settings => {
+    connections++; const controller = await createConnectController(settings), load = controller.load;
+    let first = true;
+    controller.load = () => { if (first) { first = false; return Promise.reject(new Error('Isolated first document failure')); } return load(); };
+    return controller;
+  },
+  createPublishController: settings => {
+    publications++;
+    return createInternalController({ ...settings, options: { root, desktopRoot: join(root, 'packages/launcher-desktop'), node,
+      stateDir: join(output, 'publish-state'), port: 0, developmentMode: 'source' } });
+  },
+  smoke: async context => {
+    const result = {};
+    assert.equal(publications, 0); result.lazyPublication = true;
+    const navigation = await context.window.webContents.executeJavaScript(`({routes:[...document.querySelectorAll('[data-route]')].map(button=>button.dataset.route),children:[...document.querySelectorAll('.nav-children [data-route]')].map(button=>button.dataset.route),first:document.querySelector('[data-route]').textContent})`);
+    assert.deepEqual(navigation, { routes: ['connect', 'setup', 'device', 'services', 'topology', 'settings'], children: ['setup', 'device', 'services', 'topology'], first: '连接设备' });
+    result.connectionFirstNestedNavigation = true;
+    const failedConnection = context.connect;
+    await context.navigate('connect'); assert.equal(context.connect, failedConnection); assert.equal(connections, 1);
+    result.failedDocumentRetainsController = true;
+    assert.equal(BrowserWindow.getAllWindows().length, 1);
+    await wait(() => context.connect.lifecycle().ready, 'Connection state did not initialize');
+    const connection = context.connect;
+    await connection.view.webContents.executeJavaScript(`document.getElementById('pair-code').value='123456789';document.getElementById('pair-password').value='123456789012'`);
+    await context.navigate('services');
+    const publication = context.publish;
+    assert.ok(publication, await context.window.webContents.executeJavaScript(`document.getElementById('workspace-message').textContent`));
+    await wait(() => publication.view.webContents.executeJavaScript(`document.getElementById('connection-label')?.textContent==='本机已连接'&&document.body.dataset.view==='services'`), 'Publication route did not survive initialization');
+    assert.equal(publications, 1); assert.equal(BrowserWindow.getAllWindows().length, 1);
+    assert.notEqual(publication.view.webContents.session, connection.view.webContents.session);
+    assert.notEqual(context.window.webContents.session, connection.view.webContents.session);
+    const isolated = await publication.view.webContents.executeJavaScript(`({native:typeof window.nativeH2i,node:typeof require,embedded:document.documentElement.dataset.workspaceEmbedded,sidebar:getComputedStyle(document.querySelector('.sidebar')).display,overflow:document.documentElement.scrollWidth>innerWidth})`);
+    assert.deepEqual(isolated, { native: 'undefined', node: 'undefined', embedded: 'true', sidebar: 'none', overflow: false });
+    result.singleWindowSeparateSessions = true; result.initialNavigationRetained = true;
+    await context.window.webContents.executeJavaScript(`document.querySelector('.nav-group').open=false`);
+    await context.navigate('topology');
+    await wait(() => publication.view.webContents.executeJavaScript(`document.body.dataset.view==='topology'`), 'Topology route did not activate');
+    await wait(() => context.window.webContents.executeJavaScript(`document.querySelector('.nav-group').open&&document.querySelector('[data-route="topology"]').getAttribute('aria-current')==='page'`), 'Nested active route did not expand');
+    await context.navigate('setup');
+    await wait(() => publication.view.webContents.executeJavaScript(`document.body.dataset.view==='setup'`), 'Public entry setup route did not activate');
+    result.topologyAndSetupNavigation = true;
+    await context.navigate('settings');
+    await publication.view.webContents.executeJavaScript(`document.getElementById('admin-new-password').value='do-not-retain';document.querySelector('[name="deploymentId"]').value='retained-draft'`);
+    await context.navigate('connect');
+    await wait(() => publication.view.webContents.executeJavaScript(`document.getElementById('admin-new-password').value===''`), 'Hidden publication retained a password');
+    assert.equal(await publication.view.webContents.executeJavaScript(`document.querySelector('[name="deploymentId"]').value`), 'retained-draft');
+    await wait(() => connection.view.webContents.executeJavaScript(`document.getElementById('pair-password').value===''`), 'Hidden connection retained a password');
+    assert.equal(await connection.view.webContents.executeJavaScript(`document.getElementById('pair-code').value`), '123456789');
+    result.hiddenSecretsClearedDraftsRetained = true;
+    await context.navigate('device'); await context.navigate('connect');
+    assert.equal(context.connect, connection); assert.equal(context.publish, publication); assert.equal(publications, 1);
+    assert.equal(BrowserWindow.getAllWindows().length, 1); result.retainedControllers = true;
+    const [width, height] = context.window.getContentSize();
+    assert.deepEqual(connection.view.getBounds(), { x: 220, y: 0, width: width - 220, height });
+    assert.equal(connection.view.getVisible(), true); assert.equal(publication.view.getVisible(), false);
+    assert.ok(context.window.contentView.children.includes(connection.view));
+    assert.equal(await connection.view.webContents.executeJavaScript(`document.readyState==='complete'&&!!document.getElementById('pair')&&getComputedStyle(document.querySelector('aside')).display==='none'&&document.documentElement.scrollWidth<=innerWidth`), true);
+    result.activeViewBounds = connection.view.getBounds(); result.activeViewVisibleAndLoaded = true;
+    const denied = await connection.view.webContents.executeJavaScript(`window.qpWorkspace.navigate('https://untrusted.invalid/').then(()=>false,()=>true)`);
+    assert.equal(denied, true); result.fixedRoutesOnly = true;
+    const ready = await publication.backend.ready;
+    assert.equal((await fetch(`${ready.url}/api/state`)).status, 401);
+    assert.equal((await fetch(`${ready.url}/api/state`, { headers: { Authorization: `Bearer ${ready.token}` } })).status, 200);
+    result.authenticatedPublicationOnly = true;
+    await writeFile(join(output, 'checks.json'), JSON.stringify(result, null, 2) + '\n');
+    context.window.showInactive(); await new Promise(resolve => setTimeout(resolve, 150));
+    await writeFile(join(output, 'navigation-shell.png'), (await context.window.capturePage()).toPNG());
+    await writeFile(join(output, 'connection.png'), (await connection.view.webContents.capturePage()).toPNG());
+    context.window.setContentSize(920, 700); await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal(await connection.view.webContents.executeJavaScript(`document.documentElement.scrollWidth<=innerWidth`), true);
+    assert.equal(await context.window.webContents.executeJavaScript(`document.querySelector('aside').scrollWidth<=220`), true);
+    await writeFile(join(output, 'navigation-shell-narrow.png'), (await context.window.capturePage()).toPNG());
+    await writeFile(join(output, 'connection-narrow.png'), (await connection.view.webContents.capturePage()).toPNG());
+    result.narrowWindowWithoutOverflow = true;
+    context.window.setContentSize(width, height);
+    await context.navigate('device');
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal(await publication.view.webContents.executeJavaScript(`['pairing-code','pairing-password','refresh-pairing','pairing-password-state'].every(id=>!!document.getElementById(id))`), true);
+    result.persistentPairingCardPresent = true;
+    await writeFile(join(output, 'publication.png'), (await publication.view.webContents.capturePage()).toPNG());
+    context.window.close(); assert.equal(context.window.isVisible(), false);
+    assert.equal((await fetch(`${ready.url}/api/instance`)).status, 200); result.closeKeepsOwnedBackend = true;
+    return result;
+  }
+});
+if (workspace) void workspace.ready.catch(error => { console.error(error.stack); app.exit(1); });

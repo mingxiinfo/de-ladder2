@@ -2,40 +2,42 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>QP Tunnel · Internal</title>
+  <title>QP Tunnel · 本设备</title>
   <link rel="icon" type="image/svg+xml" href="/assets/qpjoy-mark.svg">
   <link rel="stylesheet" href="/ui-design/styles.css"><link rel="stylesheet" href="/ui-design/select.css"><link rel="stylesheet" href="/runtime-services/services.css"><link rel="stylesheet" href="/styles.css">
 </head>
 <body class="qp-app qpjoy-theme" data-view="setup">
   <div class="product-shell">
   <aside class="sidebar" aria-label="QP Tunnel 导航">
-    <div class="brand"><img src="/assets/qpjoy-mark.svg" alt="" width="38" height="42"><div><strong>QP Tunnel</strong><span>Internal</span></div></div>
+    <div class="brand"><img src="/assets/qpjoy-mark.svg" alt="" width="38" height="42"><div><strong>QP Tunnel</strong><span>v1.0 · 内网穿透</span></div></div>
     <nav class="primary-nav" aria-label="主导航">
-      <button type="button" data-view="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>概览</button>
-      <button type="button" data-view="setup" class="is-active" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="3"/><path d="M8 21h8M12 17v4m-3-10 3 3 3-3m-3 3V7"/></svg>安装</button>
-      <button type="button" data-view="services"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><path d="M10 6h7v8M6 10v7h8"/></svg>服务端口</button>
-      <button type="button" data-view="advanced"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h6m4 0h6M4 17h10m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg>高级设置</button>
-      <button type="button" id="open-connect"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg>连接其他设备</button>
+      <button type="button" id="open-connect"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg>连接设备</button>
+      <span class="nav-group-label">内网穿透</span>
+      <button type="button" data-view="setup" class="is-active" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="3"/><path d="M8 21h8M12 17v4m-3-10 3 3 3-3m-3 3V7"/></svg>部署公网入口</button>
+      <button type="button" data-view="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>本机设备</button>
+      <button type="button" data-view="services"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><path d="M10 6h7v8M6 10v7h8"/></svg>发布服务</button>
+      <button type="button" data-view="topology"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="6" rx="1"/><path d="M12 8v6M5 14h14M5 14v3m14-3v3"/><rect x="2" y="17" width="6" height="5" rx="1"/><rect x="16" y="17" width="6" height="5" rx="1"/></svg>设备拓扑</button>
+      <button type="button" data-view="advanced"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h6m4 0h6M4 17h10m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg>设置</button>
     </nav>
-    <div class="sidebar-bottom"><div class="device-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="3"/><path d="M8 21h8M12 17v4"/></svg></div><div><strong>这台电脑</strong><span id="sidebar-platform">Internal 服务端</span></div></div>
+    <div class="sidebar-bottom"><div class="device-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="3"/><path d="M8 21h8M12 17v4"/></svg></div><div><strong>这台电脑</strong><span id="sidebar-platform">本机服务</span></div></div>
   </aside>
   <div class="main-shell">
   <header class="app-header"><span class="page-label" id="page-label">安装</span><div class="header-actions"><button type="button" id="open-web-console" class="web-console" hidden>在浏览器中打开 ↗</button><div class="connection"><span id="connection-dot" class="status-dot"></span><span id="connection-label">连接中</span></div><details class="instance-details" id="instance-details" hidden><summary id="instance-label">版本信息</summary><dl class="instance-panel"><dt>程序目录</dt><dd id="instance-source"></dd><dt>状态目录</dt><dd id="instance-state"></dd><dt>运行实例</dt><dd id="instance-process"></dd></dl></details></div></header>
   <main class="setup">
-    <section id="connect-shortcut" class="connect-shortcut" aria-labelledby="connect-shortcut-heading"><div><h2 id="connect-shortcut-heading">想访问另一台电脑？</h2><p>已有公网入口、设备码和数字密码，就从连接窗口添加设备，无需在这里安装服务。</p><small>连接窗口已有资料时，点击“添加其他电脑”填写新的连接码。</small></div><button type="button" id="setup-open-connect" class="qp-button qp-button--primary">连接其他设备 →</button></section>
+    <section id="connect-shortcut" class="connect-shortcut" aria-labelledby="connect-shortcut-heading"><div><h2 id="connect-shortcut-heading">访问其他设备</h2><p>输入目标公网入口、设备码和设备密码。</p></div><button type="button" id="setup-open-connect" class="qp-button qp-button--primary">连接设备 →</button></section>
     <nav class="steps" id="setup-steps" aria-label="安装步骤">
-      <button type="button" class="step is-active" data-step="0" aria-current="step"><span>1</span>连接服务器</button><i aria-hidden="true"></i>
-      <button type="button" class="step" data-step="1" disabled><span>2</span>安装</button><i aria-hidden="true"></i>
-      <button type="button" class="step" data-step="2" disabled><span>3</span>连接</button>
+      <button type="button" class="step is-active" data-step="0" aria-current="step"><span>1</span>填写公网服务器</button><i aria-hidden="true"></i>
+      <button type="button" class="step" data-step="1" disabled><span>2</span>推送部署</button><i aria-hidden="true"></i>
+      <button type="button" class="step" data-step="2" disabled><span>3</span>发布与访问</button>
     </nav>
     <div id="connection-error" class="notice notice--error" role="alert" hidden>控制台已断开，正在重连。</div>
     <div id="message" class="notice" role="status" aria-live="polite" hidden></div>
     <div id="task-error" class="notice notice--error" role="alert" hidden></div>
     <div id="setup-save-error" class="notice notice--error" role="alert" hidden><span id="setup-save-detail"></span><div class="notice-actions"><button type="button" id="retry-setup-save" class="qp-button qp-button--outline">重试保存</button><button type="button" id="reload-setup" class="qp-button qp-button--ghost">重新载入</button></div></div>
-    <div id="setup-history" class="setup-history" hidden><span id="setup-history-label">已保留设置和进度</span><div><button type="button" id="resume-setup" class="qp-button qp-button--outline">继续上次设置</button><button type="button" id="restart-setup" class="qp-button qp-button--ghost" title="回到第一步，保留已保存的配置和安装记录">重新走向导</button></div></div>
+    <div id="setup-history" class="setup-history" hidden><span id="setup-history-label">已保留设置和进度</span><div><button type="button" id="resume-setup" class="qp-button qp-button--outline">继续上次设置</button><button type="button" id="restart-setup" class="qp-button qp-button--ghost" title="回到第一步查看已保存配置，放弃编辑草稿，保留现有服务和安装记录">重新查看配置</button></div></div>
     <section data-panel="0" aria-labelledby="setup-heading">
       <div class="heading"><div><p class="eyebrow" id="setup-eyebrow">让这台电脑可以从外部访问</p><h1 id="setup-heading" tabindex="-1">连接公网服务器</h1></div><span class="machine" id="local-machine">本机</span></div>
-      <div class="setup-purpose"><p>发布这台电脑的服务，需要一台你可以通过 SSH 管理的公网 Linux 服务器（Domestic）。发布网页后，访客用浏览器即可访问。</p></div>
+      <div class="setup-purpose"><p>在本机（Internal）填写公网 Linux 服务器（Domestic）的 SSH 信息，由本机推送安装。</p><div class="setup-route"><strong>Internal · 这台电脑</strong><span>SSH 推送 →</span><strong>Domestic · 公网服务器</strong></div></div>
       <div id="settings-lock" class="notice" role="status" hidden></div>
       <form id="profile-form" class="qp-panel setup-card" novalidate>
         <div class="fields">
@@ -45,7 +47,7 @@
           <label class="qp-field wide" id="ssh-key-field" hidden><span class="field-title">密钥文件路径</span><input class="qp-input" name="domestic.ssh.identityFile" placeholder="C:\Users\你的用户名\.ssh\id_ed25519" autocomplete="off" spellcheck="false"></label>
           <label class="qp-field wide" id="ssh-password-field" hidden><span class="field-title">SSH 密码</span><input class="qp-input" id="ssh-password" type="password" autocomplete="off"></label>
           <div class="ssh-credential wide" id="ssh-credential" hidden><label><input type="checkbox" id="remember-ssh-password" checked>在这台电脑保存 SSH 密码</label><span id="ssh-credential-status" role="status"></span><button type="button" id="clear-ssh-password" class="qp-button qp-button--ghost" hidden>清除已保存密码</button></div>
-          <label class="qp-field" id="admin-password-field"><span class="field-title">设置登录密码</span><input class="qp-input" id="admin-password" type="password" placeholder="至少 8 位" minlength="8" maxlength="128" autocomplete="new-password"><small>用于登录本机服务，账号默认为 admin。</small></label>
+          <label class="qp-field" id="admin-password-field"><span class="field-title">管理员密码（admin）</span><input class="qp-input" id="admin-password" type="password" placeholder="至少 8 位" minlength="8" maxlength="128" autocomplete="new-password"></label>
         </div>
         <div id="host-key-panel" class="host-key-panel" hidden><strong id="host-key-heading">确认服务器身份</strong><code id="host-key-fingerprint"></code><p id="host-key-detail"></p><button type="button" id="trust-host" class="qp-button qp-button--primary">信任此服务器</button></div>
         <details id="advanced-settings" class="advanced">
@@ -63,23 +65,23 @@
             <label class="qp-field"><span class="field-title">内网域名后缀</span><input class="qp-input" name="access.dns.zone" required value="lab.internal" spellcheck="false"></label>
             <label class="qp-field wide"><span class="field-title">known_hosts 文件</span><input class="qp-input" name="domestic.ssh.knownHostsFile" placeholder="使用本机默认记录" autocomplete="off" spellcheck="false"></label>
           </div>
-          <details class="network-settings"><summary>连接协议、端口和网段</summary><div class="fields">
-            <label class="qp-field wide"><span class="field-title">站点连接协议</span><select class="qp-select" id="site-driver"><option value="wireguard">WireGuard</option><option value="openvpn" disabled>OpenVPN</option></select><small>通常保留默认值。更换协议需要对应组件与服务器端口支持，不改变业务服务的网页、TCP 或 UDP 类型。</small></label>
+          <details class="network-settings"><summary>连接端口和网段</summary><div class="fields">
+            <label class="qp-field wide"><span class="field-title">连接方式</span><select class="qp-select" id="site-driver"><option value="wireguard">标准连接</option><option value="openvpn" disabled>兼容连接</option></select><small>通常保留默认值。兼容连接需安装包与服务器共同支持；业务服务仍可按网页、TCP 或 UDP 发布。</small></label>
             <label class="qp-field"><span class="field-title">API 端口</span><input class="qp-input" name="internal.ports.api" type="number" value="18090" min="1" max="65535" required></label>
             <label class="qp-field"><span class="field-title">身份服务端口</span><input class="qp-input" name="internal.ports.identity" type="number" value="18443" min="1" max="65535" required></label>
             <label class="qp-field"><span class="field-title">数据库端口</span><input class="qp-input" name="internal.database.port" type="number" value="15432" min="1" max="65535" required></label>
             <label class="qp-field"><span class="field-title">本机 DNS 端口</span><input class="qp-input" name="internal.ports.dns" type="number" value="15353" min="1" max="65535" required><small>客户端仍使用 53，由公网节点转发。</small></label>
-            <label class="qp-field"><span class="field-title">H2I UDP 端口</span><input class="qp-input" name="network.endpoint.port" type="number" value="51828" min="1" max="65535" required></label>
+            <label class="qp-field"><span class="field-title">设备连接端口（UDP）</span><input class="qp-input" name="network.endpoint.port" type="number" value="51828" min="1" max="65535" required></label>
             <label class="qp-field wide"><span class="field-title">公网隧道地址</span><input class="qp-input" name="network.endpoint.host" required autocomplete="off" spellcheck="false"></label>
             <label class="qp-field"><span class="field-title">站点网段</span><input class="qp-input" name="network.subnet" value="10.203.0.0/24" required spellcheck="false"></label>
             <label class="qp-field"><span class="field-title">客户端网段</span><input class="qp-input" name="network.clientSubnet" value="10.204.0.0/24" required spellcheck="false"></label>
             <label class="qp-field"><span class="field-title">服务器隧道地址</span><input class="qp-input" name="network.domesticAddress" value="10.203.0.1" required spellcheck="false"></label>
             <label class="qp-field"><span class="field-title">本机隧道地址</span><input class="qp-input" name="network.internalAddress" value="10.203.0.2" required spellcheck="false"></label>
-            <label class="qp-field" id="openvpn-port-field" hidden><span class="field-title">OpenVPN 端口</span><input class="qp-input" id="openvpn-port" type="number" value="1194" min="1" max="65535"></label>
-            <label class="qp-field" id="openvpn-transport-field" hidden><span class="field-title">OpenVPN 传输</span><select class="qp-select" id="openvpn-transport"><option value="udp">UDP</option><option value="tcp">TCP</option></select></label>
+            <label class="qp-field" id="openvpn-port-field" hidden><span class="field-title">兼容连接端口</span><input class="qp-input" id="openvpn-port" type="number" value="1194" min="1" max="65535"></label>
+            <label class="qp-field" id="openvpn-transport-field" hidden><span class="field-title">兼容连接传输方式</span><select class="qp-select" id="openvpn-transport"><option value="udp">UDP</option><option value="tcp">TCP</option></select></label>
           </div></details>
           <div class="file-actions"><button type="button" id="import-button" class="qp-button qp-button--ghost">导入配置</button><button type="button" id="export-button" class="qp-button qp-button--ghost">导出配置</button><input type="file" id="import-file" accept=".json,application/json" hidden><button type="button" id="advanced-view-logs" class="qp-button qp-button--ghost" data-view-logs>查看日志</button><button type="button" id="advanced-export-diagnostics" class="qp-button qp-button--ghost" data-export-diagnostics>导出诊断</button></div>
-          <details class="config-location"><summary>本机配置文件</summary><code id="config-file"></code><p>高级参数保存在此文件，重新走向导会保留。SSH 密码由系统加密另存。</p></details>
+          <details class="config-location"><summary>本机配置文件</summary><code id="config-file"></code><p>高级参数保存在此文件，重新查看配置会保留。SSH 密码由系统加密另存。</p></details>
         </details>
         <div class="actions"><span id="draft-status" class="muted" aria-live="polite"></span><button type="button" id="discard-settings" class="qp-button qp-button--ghost" hidden>还原未保存修改</button><button type="button" id="review-installation" class="qp-button qp-button--primary" hidden>查看安装状态 →</button><button type="submit" id="continue-button" class="qp-button qp-button--primary">继续 →</button></div>
       </form>
@@ -88,7 +90,7 @@
         <p id="local-admin-status" class="muted" role="status">点击“读取账号信息”核对安装账号。</p>
         <dl id="local-admin-details" class="local-admin-details" hidden><div><dt>登录账号</dt><dd id="local-admin-account"></dd></div><div><dt>管理入口</dt><dd><a id="local-admin-entry" target="_blank" rel="noopener noreferrer"></a></dd></div></dl>
         <details id="admin-password-reset" class="network-settings" hidden><summary>重置管理员密码</summary><p class="muted">旧密码无法读回。重置后，已有网页登录和令牌会失效。</p><form id="admin-password-reset-form"><div class="fields"><label class="qp-field"><span class="field-title">新密码</span><input id="admin-new-password" class="qp-input" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label><label class="qp-field"><span class="field-title">确认新密码</span><input id="admin-new-password-confirm" class="qp-input" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label></div><div class="actions"><span id="admin-reset-status" class="muted" role="status"></span><button id="admin-reset-submit" class="qp-button qp-button--outline" type="submit">设置新密码并退出已有会话</button></div></form></details>
-        <section class="client-connection" aria-labelledby="client-connection-heading"><div class="local-admin-heading"><div><h2 id="client-connection-heading">客户端连接资料</h2><p class="muted">Mac 与 Windows Connect 使用同一份 .h2i.json，无需手动导入 WireGuard 或 OpenVPN 配置。</p></div><button type="button" id="advanced-client-profile" class="qp-button qp-button--outline" disabled>导出连接资料</button></div><ol class="connection-steps"><li>从这里导出连接资料，安全传给客户端使用者。</li><li>在 QP Tunnel Connect 中导入 .h2i.json，并核对部署入口和 CA 指纹。</li><li>使用此部署的账号密码登录，再连接内网。初始管理员已获 H2I 权限，可直接使用；其他账号需要单独授权。</li></ol><p class="muted">账号密码与网页登录相同，客户端不填写运维 Token。忘记初始密码时只能设置新密码。</p></section>
+        <section class="client-connection" aria-labelledby="client-connection-heading"><div class="local-admin-heading"><div><h2 id="client-connection-heading">客户端连接资料</h2><p class="muted">各系统使用同一份 .h2i.json 连接资料，应用会自动配置连接组件。</p></div><button type="button" id="advanced-client-profile" class="qp-button qp-button--outline" disabled>导出连接资料</button></div><ol class="connection-steps"><li>从这里导出连接资料，安全传给客户端使用者。</li><li>在 QP Tunnel Connect 中导入 .h2i.json，并核对部署入口和 CA 指纹。</li><li>使用此部署的账号密码登录，再连接内网。初始管理员已获 H2I 权限，可直接使用；其他账号需要单独授权。</li></ol><p class="muted">账号密码与网页登录相同，客户端不填写运维 Token。忘记初始密码时只能设置新密码。</p></section>
         <details id="admin-token-panel" class="network-settings"><summary>本机运维 Token</summary><p class="muted">仅供本机维护 API 使用，不是登录密码。Connect 和网页登录都不填写此 Token；不要发给客户端使用者。</p><button type="button" id="reveal-admin-token" class="qp-button qp-button--outline" disabled>授权查看</button><p id="admin-token-status" class="muted" role="status">默认不读取。显示 60 秒，离开高级设置或收起后立即清空。</p><div id="admin-token-result" hidden><label class="qp-field"><span class="field-title">Internal Ops Token</span><input id="admin-token-value" class="qp-input" type="text" readonly autocomplete="off" spellcheck="false"></label><p class="muted">本机 API：<code id="admin-token-api"></code></p><div class="actions"><button type="button" id="copy-admin-token" class="qp-button qp-button--outline" disabled>复制 Token</button><button type="button" id="hide-admin-token" class="qp-button qp-button--ghost">立即隐藏</button></div><p class="muted">复制仅在手动点击后执行；页面清空不会清除系统剪贴板及其历史。</p></div></details>
         <details id="gateway-upgrade-panel" class="network-settings"><summary>更新网关组件</summary><p class="muted">已有后台安装需要单独更新才能使用服务端口管理。此操作更新本机与公网入口组件，会短暂中断连接；保留业务与账号数据。</p><p id="gateway-upgrade-status" class="muted" role="status">当前包尚未提供组件更新入口。</p><button type="button" id="gateway-upgrade" class="qp-button qp-button--outline" disabled>更新网关组件</button></details>
       </section>
@@ -104,7 +106,6 @@
         <div id="install-checks" class="check-results"></div>
         <p id="install-permission" class="install-note" hidden>QP Tunnel 需要管理员权限来配置后台服务和网络隧道。</p>
         <div class="actions"><button type="button" id="edit-button" class="qp-button qp-button--ghost">← 修改配置</button><button type="button" id="install-button" class="qp-button qp-button--primary" disabled>开始安装</button><button type="button" id="connect-step-button" class="qp-button qp-button--primary" hidden>查看连接方式 →</button></div>
-        <details class="network-settings protocol-details"><summary>连接技术详情</summary><p>站点连接协议：<span id="install-protocol">WireGuard</span>。实际连接与授权仍需通过安装检查。</p></details>
       </div>
       <div class="diagnostic-entry"><span class="muted">安装与运行记录</span><button type="button" id="install-view-logs" class="qp-button qp-button--outline" data-view-logs>查看日志</button><button type="button" id="install-export-diagnostics" class="qp-button qp-button--ghost" data-export-diagnostics>导出诊断</button></div>
       <details class="qp-panel details-card"><summary>任务记录</summary><div id="tasks" class="task-list"></div></details>
@@ -120,24 +121,42 @@
         <div class="entry-label">管理控制台</div><div class="entry-row"><a id="public-entry" target="_blank" rel="noopener noreferrer" aria-label="打开管理控制台"></a><button type="button" id="copy-entry" class="qp-button qp-button--outline">复制管理地址</button></div>
         <dl class="service-status"><div><dt>后台服务</dt><dd id="service-status">待确认</dd></div><div><dt>连接通道</dt><dd id="network-status">待确认</dd></div></dl>
         <div id="connection-readiness" class="notice" role="status"></div>
-        <details class="port-details network-settings" id="overview-ports"><summary>连接详情、端口与访问范围 <span class="muted">已保存配置 · 只读</span></summary><p>站点连接协议：<span id="overview-protocol">WireGuard</span></p><dl id="port-mappings" class="port-mappings"></dl><p id="public-port-guidance" class="muted"></p></details>
-        <section class="pairing-card" aria-labelledby="pairing-heading"><h2 id="pairing-heading">连接这台设备</h2><p id="pairing-help" class="muted">域名使用可信 HTTPS 证书后，可通过设备码和一次性密码传递连接资料。自建部署首次仍需填写公网入口，配对后使用账号登录内网。</p><div class="feature-actions"><button type="button" id="create-pairing" class="qp-button qp-button--primary">生成连接码</button><button type="button" id="revoke-pairing" class="qp-button qp-button--outline" disabled>撤销连接码</button></div><p id="pairing-status" class="muted" role="status"></p><div id="pairing-result" hidden><dl class="feature-facts"><div><dt>公网入口</dt><dd id="pairing-origin"></dd></div><div><dt>本机设备码</dt><dd><code id="pairing-code"></code></dd></div><div><dt>一次性数字密码</dt><dd><code id="pairing-password"></code></dd></div></dl><p class="muted">10 分钟有效，成功使用一次后失效；请通过可信渠道分享。离开此页会清空密码显示。</p></div></section>
-        <details class="client-download"><summary>兼容连接资料文件</summary><p>IP / 私有 CA 部署可导入 .h2i.json，再使用你的账号登录。</p><button type="button" id="client-profile" class="qp-button qp-button--outline" disabled>下载连接资料</button></details>
+        <p id="connection-checked-at" class="muted connection-checked-at"></p>
+        <details class="port-details network-settings" id="overview-ports"><summary>连接详情、端口与访问范围 <span class="muted">已保存配置 · 只读</span></summary><dl id="port-mappings" class="port-mappings"></dl><p id="public-port-guidance" class="muted"></p></details>
+        <section class="pairing-card" aria-labelledby="pairing-heading">
+          <h2 id="pairing-heading">设备密码访问</h2><p id="pairing-help" class="muted">其他设备连接后，可访问本机已发布的服务。</p>
+          <div class="feature-actions"><button type="button" id="refresh-pairing" class="qp-button qp-button--outline">刷新状态</button><button type="button" id="create-pairing" class="qp-button qp-button--primary">开启设备密码连接</button><button type="button" id="revoke-pairing" class="qp-button qp-button--outline" disabled>关闭设备密码连接</button></div>
+          <p id="pairing-status" class="muted" role="status">查看设备信息或开启连接前，请先完成本机部署。</p>
+          <div id="pairing-result" hidden><dl class="feature-facts"><div><dt>公网入口</dt><dd id="pairing-origin"></dd></div><div><dt>本机设备码</dt><dd><code id="pairing-code"></code></dd></div><div><dt>设备密码</dt><dd><code id="pairing-password"></code><span id="pairing-password-state" class="muted"></span></dd></div></dl></div>
+          <details class="network-settings"><summary>设备密码使用说明</summary><p class="muted">密码仅在开启或手动更换时显示。离页隐藏，原密码仍有效；更换或关闭会撤销现有设备连接授权。设备密码与管理员、SSH 密码相互独立。</p></details>
+        </section>
+        <details class="client-download"><summary>兼容连接资料文件</summary><p>IP / 私有证书部署首次导入 .h2i.json 确认服务器身份，再填写设备码和设备密码；旧账号登录仍保留。</p><button type="button" id="client-profile" class="qp-button qp-button--outline" disabled>下载连接资料</button></details>
         <div class="actions"><button type="button" id="back-install" class="qp-button qp-button--ghost">安装与运行记录</button><button type="button" id="edit-settings" class="qp-button qp-button--outline">高级设置</button></div>
       </div>
-      <section class="qp-panel feature-card" aria-labelledby="device-heading"><h2 id="device-heading">本机设备</h2><p id="device-summary" class="muted">正在读取本机状态。</p><p class="muted">后台运行、站点隧道和公网可达性分别检查；状态待确认时不会显示为在线。</p></section>
+      <div class="publish-next"><button type="button" class="qp-button qp-button--primary" data-topology-view="services">发布本机服务 →</button><button type="button" class="qp-button qp-button--outline" data-topology-view="topology">查看设备拓扑</button></div>
+      <details class="qp-panel feature-card"><summary id="device-heading">设备状态详情</summary><p id="device-summary" class="muted">正在读取本机状态。</p></details>
       <section class="qp-panel feature-card" aria-labelledby="demo-heading">
-        <h2 id="demo-heading">连通性测试 Demo</h2><p class="muted">启动一个仅监听本机的测试网页，再将它的业务端口发布到公网。对比实例标识，确认访问的是这台电脑。</p>
+        <h2 id="demo-heading">测试公网访问</h2>
         <div class="demo-port-editor"><label class="qp-field" for="demo-port-input"><span class="field-title">本机测试端口</span><input id="demo-port-input" class="qp-input" type="number" min="1" max="65535" step="1" placeholder="自动选择空闲端口" aria-describedby="demo-port-help"></label><button type="button" id="demo-apply-port" class="qp-button qp-button--outline" hidden>应用端口</button></div>
-        <p id="demo-port-help" class="muted">留空自动选择，启动后可编辑。运行中修改需点击“应用端口”；随后重新配置公网映射的业务端口。</p>
-        <div class="feature-actions"><button type="button" id="demo-start" class="qp-button qp-button--primary">启动测试服务</button><button type="button" id="demo-stop" class="qp-button qp-button--outline" disabled>停止测试服务</button><button type="button" id="demo-map" class="qp-button qp-button--outline" disabled>配置 Demo 公网端口</button></div>
-        <p id="demo-status" class="muted" role="status">尚未启动。</p><dl id="demo-details" class="feature-facts" hidden><div><dt>本机地址</dt><dd><code id="demo-url"></code></dd></div><div><dt>当前业务端口</dt><dd><code id="demo-port"></code></dd></div><div><dt>实例标识</dt><dd><code id="demo-instance"></code></dd></div></dl>
+        <p id="demo-port-help" class="muted">留空自动选择；修改后点击“应用端口”。</p>
+        <div class="feature-actions"><button type="button" id="demo-start" class="qp-button qp-button--primary">启动并发布 Demo</button><button type="button" id="demo-stop" class="qp-button qp-button--outline" disabled>停止 Demo</button><button type="button" id="demo-map" class="qp-button qp-button--outline" disabled>端口设置</button></div>
+        <p id="demo-status" class="muted" role="status">尚未启动。</p><dl id="demo-details" class="feature-facts" hidden><div id="demo-public-details" hidden><dt>公网测试地址</dt><dd><a id="demo-public-url" target="_blank" rel="noopener noreferrer"></a></dd></div><div><dt>本机地址</dt><dd><code id="demo-url"></code></dd></div><div><dt>当前业务端口</dt><dd><code id="demo-port"></code></dd></div><div><dt>实例标识</dt><dd><code id="demo-instance"></code></dd></div></dl>
         <p id="demo-domestic-guidance" class="demo-network-note">公网测试前，请在 Domestic 云服务器的安全组和主机防火墙放行所选公网端口（TCP）。具体端口以“服务端口”页的 Domestic 端口为准。</p>
-        <p class="muted">Demo 随控制台退出而停止，不作为常驻业务；停止后请按需移除它的公网映射。</p>
       </section>
-      <details class="qp-panel feature-card"><summary>扩展工具规划</summary><p class="muted">基础包只保留公网发布、连接和测试功能。抓包、限速、远程桌面协助将作为可选插件交付，当前尚未提供安装。</p><p class="muted">可选工具沿用 npm 分包思路，按系统与权限审核后加载。</p></details>
     </section>
-    <section id="local-services-panel" hidden aria-label="本机服务端口管理"><div id="local-services-access" class="qp-panel local-services-access"><h1 tabindex="-1" id="local-services-heading">服务端口</h1><p id="local-services-status" class="muted">授权读取本机与公网共用的已保存配置。已有转发持续运行，重新打开无需重新应用。</p><button type="button" id="load-local-services" class="qp-button qp-button--primary">读取服务配置</button></div><div id="local-services-root"></div></section>
+    <section id="topology-panel" hidden aria-labelledby="topology-heading">
+      <div class="heading"><h1 id="topology-heading" tabindex="-1">设备拓扑</h1><span class="machine">v1.0 · 内网穿透</span></div>
+      <ol class="topology-steps" aria-label="内网穿透流程"><li><button type="button" data-topology-view="setup"><b>1</b><span>部署公网入口</span></button></li><li><button type="button" data-topology-view="services"><b>2</b><span>发布本机端口</span></button></li><li><button type="button" data-topology-view="services"><b>3</b><span>打开服务地址</span></button></li></ol>
+      <figure class="topology-diagram qp-panel" aria-labelledby="topology-caption">
+        <figcaption id="topology-caption">访问路径</figcaption>
+        <div class="topology-flow"><div class="topology-device"><span>访问端</span><strong>任意设备</strong><code>浏览器 / 对应协议客户端</code></div><div class="topology-arrow"><span>公网端口</span><b aria-hidden="true">→</b></div><div class="topology-device topology-domestic"><span>Domestic · 公网服务器</span><strong data-topology="publicHost"></strong><code>转发已发布端口</code></div><div class="topology-arrow"><span>隧道转发</span><b aria-hidden="true">→</b></div><div class="topology-device"><span>Internal · 发布设备</span><strong data-topology="internalName"></strong><code data-topology="internalAddress"></code><span>本机业务服务</span></div></div>
+        <div class="topology-push"><strong>Internal → Domestic</strong><span>由本机推送部署，并主动建立隧道</span><code data-topology="ssh"></code></div>
+        <div class="topology-access"><p><strong>公网访问</strong>打开 Domestic 的公网地址和已发布端口。</p><p><strong>设备连接</strong>使用设备码和密码，仅访问已发布服务。</p></div>
+      </figure>
+      <div class="topology-scope">当前支持 1 台 Domestic + 1 台 Internal；多台发布设备共用入口尚未开放。</div>
+      <section class="qp-panel topology-ports" aria-labelledby="topology-ports-heading"><div class="heading"><h2 id="topology-ports-heading">端口规划</h2><button type="button" class="qp-button qp-button--outline" data-topology-view="services">管理服务端口</button></div><p data-topology="source" role="status"></p><p data-topology="checkedAt" class="muted"></p><div class="topology-table-scroll"><table><thead><tr><th scope="col">服务</th><th scope="col">协议</th><th scope="col">公网入口</th><th scope="col">Internal 转发</th><th scope="col">本机业务</th><th scope="col">配置状态</th></tr></thead><tbody></tbody></table></div><p data-topology="empty" class="topology-empty">尚无可展示的端口记录。前往“管理服务端口”读取或发布服务。</p><p class="topology-rule">同一公网 IP 下，TCP 和 UDP 分别规划；同一协议的公网端口不能重复。本机业务端口与公网端口可以不同。</p></section>
+    </section>
+    <section id="local-services-panel" hidden aria-label="本机服务端口管理"><div id="local-services-access" class="qp-panel local-services-access"><h1 tabindex="-1" id="local-services-heading">本机已发布服务</h1><p id="local-services-status" class="muted">正在读取本机已保存的服务。已有转发持续运行，重新打开无需重新应用。</p><button type="button" id="load-local-services" class="qp-button qp-button--outline">核对实时状态</button></div><div id="local-services-root"></div></section>
     <details id="diagnostics-panel" class="qp-panel details-card diagnostics-panel" hidden>
       <summary id="diagnostics-heading">日志与诊断 <span id="diagnostics-updated" class="muted"></span></summary>
       <div class="diagnostics-toolbar"><div class="diagnostics-tabs" role="tablist" aria-label="日志类型"><button type="button" id="diagnostics-installation-tab" role="tab" aria-selected="true" aria-controls="diagnostics-installation" data-log-tab="installation">安装日志</button><button type="button" id="diagnostics-runtime-tab" role="tab" aria-selected="false" aria-controls="diagnostics-runtime" tabindex="-1" data-log-tab="runtime">运行日志</button></div><button type="button" id="diagnostics-refresh" class="qp-button qp-button--ghost">刷新</button><button type="button" id="diagnostics-copy" class="qp-button qp-button--ghost" disabled>复制</button><button type="button" id="diagnostics-export" class="qp-button qp-button--outline" data-export-diagnostics>导出诊断</button></div>

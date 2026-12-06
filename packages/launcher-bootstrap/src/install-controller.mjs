@@ -6,6 +6,7 @@ import { ConflictError, PersistentTasks } from './state.mjs';
 const terminal = new Set(['completed', 'blocked', 'failed', 'interrupted']);
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const failure = (status, message) => Object.assign(new Error(message), { status });
+const draftReason = '当前向导配置尚未应用，不能沿用旧配置的安装结果。请先保存配置；已有部署请点击“重新查看配置”返回已保存配置。';
 const definitions = [
   ['local', '检查本机环境'], ['domestic', '连接公网服务器'],
   ['prepare', '准备本机服务'], ['network', '部署访问链路'], ['service', '启动后台服务']
@@ -27,14 +28,22 @@ export class InstallController {
     if (this.busy) throw new ConflictError('安装正在执行，请等待当前任务结束。');
     if (this.#closing) throw failure(503, '安装控制台正在关闭。');
   }
+  async #draftMatches(profileDigest) {
+    const { draft } = await this.state.setup();
+    if (!draft) return true;
+    // Checkpoints may contain incomplete input, and formatting alone is not a deployment change.
+    try { return createPlan(draft).profileDigest === profileDigest; } catch { return false; }
+  }
   async snapshot(saved, runtime) {
     saved ??= await this.state.profile(); runtime ??= await this.runtime.snapshot(saved);
     const profileDigest = saved.profile ? createPlan(saved.profile).profileDigest : null;
+    const draftMatches = await this.#draftMatches(profileDigest);
     // Historical attempts remain in tasks, but cannot describe a different saved configuration.
-    const task = (await this.state.tasks()).find(item => item.kind === 'installation' && item.profileDigest === profileDigest);
+    const task = draftMatches ? (await this.state.tasks()).find(item => item.kind === 'installation' && item.profileDigest === profileDigest) : null;
     const matches = Boolean(task && task.profileDigest === profileDigest);
     const available = Boolean(runtime.capabilities.available && runtime.network?.capabilities.available && runtime.service?.capabilities.available);
-    const reason = !available ? runtime.service?.capabilities.reason || '请使用包含本机运行、网络和系统服务组件的完整安装包。' : runtime.capabilities.reason;
+    const reason = !draftMatches ? draftReason : runtime.status.prepared && !runtime.status.profileMatches ? '已保存配置与已准备服务不一致，请查看安装与运行记录核对原配置。本版本不支持直接覆盖已有部署。'
+      : !available ? runtime.service?.capabilities.reason || '请使用包含本机运行、网络和系统服务组件的完整安装包。' : runtime.capabilities.reason;
     const progress = task?.progress;
     const phase = task?.result?.phase === 'interrupted' ? 'interrupted' : task?.status || 'idle';
     return {
@@ -43,7 +52,7 @@ export class InstallController {
       status: { busy: this.busy, phase, taskId: task?.taskId ?? null, profileDigest: task?.profileDigest ?? null,
         profileMatches: matches, stages: progress?.stages ?? [], error: progress?.error || task?.error || null,
         startedAt: task?.startedAt ?? task?.createdAt ?? null, updatedAt: task?.finishedAt ?? progress?.updatedAt ?? task?.startedAt ?? null,
-        serviceReady: Boolean(matches && runtime.service?.status.ready), h2iReady: false }
+        serviceReady: Boolean(matches && runtime.status.profileMatches && runtime.service?.status.ready), h2iReady: false }
     };
   }
   submit(body) {
@@ -60,6 +69,7 @@ export class InstallController {
     const saved = await this.state.profile();
     if (!saved.profile || saved.revision !== body.expectedRevision) throw new ConflictError('配置已变化，请重新核对后开始安装。');
     const profileDigest = createPlan(saved.profile).profileDigest;
+    if (!await this.#draftMatches(profileDigest)) throw new ConflictError(draftReason);
     const adminAccount = body.adminAccount ?? 'admin';
     if (typeof adminAccount !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_.-]{2,63}$/.test(adminAccount)) throw failure(422, '管理员账号格式不正确。');
     const requestDigest = digest({ profileDigest, revision: saved.revision, adminAccount });

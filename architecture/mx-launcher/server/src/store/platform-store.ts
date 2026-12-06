@@ -1,3 +1,4 @@
+import type { NativeDeviceAccessInput, NativeDeviceAccessResult } from './native-device.js';
 import type { MinCaveWorkspace, MinCaveWorkspaceChange } from '../lib/mincave-workspace.js';
 import type { MinCaveDevice, MinCaveDeviceInput } from '../lib/mincave-devices.js';
 import type { MinCaveMember, MinCaveAdmission, MinCaveMemberChange } from '../lib/mincave-access.js';
@@ -224,6 +225,7 @@ export interface PlatformOverview {
 }
 
 export interface PlatformStore {
+  nativeDeviceAccess(input: NativeDeviceAccessInput): Promise<NativeDeviceAccessResult> | NativeDeviceAccessResult;
   ready(): MaybePromise<void>;
   overview(): MaybePromise<PlatformOverview>;
   upsertSiteHeartbeat(

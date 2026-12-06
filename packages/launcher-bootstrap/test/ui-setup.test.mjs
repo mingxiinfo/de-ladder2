@@ -49,6 +49,51 @@ test('saved runtime readiness stays independent of an unsaved settings draft', (
   assert.equal(context.serviceReady(), false);
 });
 
+test('editing the server IP cannot borrow completed installation stages from the saved deployment', () => {
+  const { context } = fixture();
+  context.state.profile.domestic.ssh.host = '203.0.113.10';
+  context.savedSignature = JSON.stringify(context.state.profile);
+  const completed = { profileMatches: true, phase: 'completed', stages: [{ status: 'completed' }] };
+  context.state.installation = { status: completed };
+  context.state.runtime = { status: { prepared: true, profileMatches: true }, service: { status: { ready: true } } };
+  load(context, 'function workflow()', 'function taskBusy()');
+  assert.equal(context.workflow(), completed);
+  context.readProfile = () => ({ ...context.state.profile, domestic: { ssh: { host: '203.0.113.20' } } });
+  assert.equal(context.workflow(), null);
+  assert.equal(context.prepared(), false);
+  assert.equal(context.serviceReady(), true, 'The saved deployment remains visible in overview');
+  assert.equal(context.isSaved() && context.serviceReady(), false, 'The new draft has no connection completion shortcut');
+  context.readProfile = () => context.state.profile;
+  assert.equal(context.workflow(), completed, 'Reverting the draft recovers its exact deployment history');
+  context.state.installation.status = { ...completed, profileMatches: false };
+  assert.equal(context.workflow(), null, 'A saved new IP must also wait for matching backend evidence');
+});
+
+test('a packaged restart with a protected runtime reference cannot offer editing an existing deployment', () => {
+  const { context } = fixture();
+  context.state.instance = { kind: 'package' };
+  context.state.runtime.status = { phase: 'unknown', inspectionCode: 'authorization-required', profileRevision: 1, deploymentId: 'fixture' };
+  load(context, 'function configurationLock()', 'function hostUrl(');
+  assert.match(context.configurationLock(), /部署身份.*迁移/);
+  context.hasRuntimeReference = () => false;
+  context.state.runtime.status = {};
+  assert.equal(context.configurationLock(), '', 'A new installation package starts editable');
+});
+
+test('prepared configuration stays locked while a failed installation can accept a replacement SSH password', () => {
+  const { context } = fixture();
+  context.state.runtime.status = { phase: 'prepared', prepared: true, profileMatches: true };
+  context.state.installation = { status: { phase: 'failed' } };
+  load(context, 'function configurationLock()', 'function hostUrl(');
+  assert.ok(context.configurationLock());
+  assert.equal(context.canEditSshCredential(), true);
+  context.state.installation.status.phase = 'running';
+  assert.equal(context.canEditSshCredential(), false);
+  context.state.installation.status.phase = 'failed';
+  context.state.runtime.service.status.installed = true;
+  assert.equal(context.canEditSshCredential(), false, 'An already installed service does not need installation credentials');
+});
+
 test('polling acknowledges a committed checkpoint after a lost response without replaying it', async () => {
   const { context, snapshot } = fixture(); let saved, writes = 0;
   context.api = async () => { writes++; saved = snapshot(44); throw Object.assign(new Error('response lost'), { name: 'TimeoutError' }); };

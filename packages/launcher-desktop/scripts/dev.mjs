@@ -33,7 +33,9 @@ export async function main(args = process.argv.slice(2)) {
   electron = resolve(electron); await access(electron);
   if (options.mode === 'connect') {
     if (options.prepareBundle || options.bundleFile) throw new Error('连接模式不使用 Internal 运行快照；请使用 desktop:dev -- --qp-mode=connect。');
-    const invocation = [join(ownRoot, 'electron', 'main.mjs'), '--qp-mode=connect'];
+    const invocation = [join(ownRoot, 'electron', 'main.mjs'), '--qp-mode=connect', '--source-root', root,
+      '--node', process.execPath, '--state-dir', options.stateDir, '--development-mode', 'source'];
+    if (!options.show) invocation.push('--no-show');
     if (options.smokeOutput) invocation.push(`--native-ui-smoke-output=${options.smokeOutput}`);
     const env = { ...process.env };
     for (const key of ['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'NODE_PATH', 'QP_TUNNEL_SOURCE_ROOT']) delete env[key];

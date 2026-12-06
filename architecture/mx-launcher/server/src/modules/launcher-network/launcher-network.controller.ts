@@ -925,7 +925,8 @@ export class LauncherNetworkController implements OnModuleInit, OnModuleDestroy 
       || introspection.tokenKind === 'shadow-token'
       || introspection.principal?.kind !== 'user'
       || introspection.principal.userId !== lease.userId
-      || !['local-password', 'feishu'].includes(introspection.authProvider ?? '')
+      || !['local-password', 'feishu', 'native-device'].includes(introspection.authProvider ?? '')
+      || (introspection.authProvider === 'native-device' && (introspection.appId !== 'mx-h2i' || lease.productId !== 'mx-h2i' || lease.appId !== 'mx-h2i'))
     ) {
       throw new UnauthorizedException('Launcher lease token is inactive or does not own this lease');
     }
@@ -2026,7 +2027,8 @@ async function authorizedLeaseIdentity(
   if (requestedLeaseProfile === 'feishu') {
     throw new UnauthorizedException('Only a Feishu-authenticated MX token can select the Feishu lease pool');
   }
-  if (introspection.authProvider === 'local-password') {
+  if (introspection.authProvider === 'local-password' || (introspection.authProvider === 'native-device'
+    && introspection.appId === 'mx-h2i' && introspection.scopes.length === 1 && introspection.scopes[0] === 'auth.read')) {
     return { userId: tokenUserId, leaseProfile: 'employee' };
   }
   throw new UnauthorizedException('Launcher employee leases require a local-password or Feishu login token');

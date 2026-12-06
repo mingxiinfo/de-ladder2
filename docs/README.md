@@ -67,6 +67,21 @@
 | 59 | [真实联网验收与 Mac 内置工具](59.real-network-acceptance-and-mac-tools.md) | 真实现场预检、revision 17 升级计划、保留 IP 的验收范围、免 Homebrew 组件与 Mac 配合步骤 |
 | 60 | [Sonoma 内核锁兼容与 Windows 授权超时](60.macos-sonoma-lock-and-windows-authorization.md) | macOS 14.4.1 无 lockf 的兼容修正、实际内核锁检查、Windows 授权预算与晚到响应、现场错误来源核对 |
 | 61 | [Git 同步与 Connect 本机开发](61.git-sync-and-connect-development.md) | Windows 提交/Mac 拉取、connect:prepare 依赖准备、自动本机构建、源码与 ZIP 验收材料区别 |
+| 62 | [QP Tunnel 统一窗口与受限设备访问](62.qp-tunnel-unified-device-access.md) | 四导航、12 位设备密码、8 小时非管理员会话、持久限速/撤权、renderer 3 发布端口隔离与尚未部署边界 |
+| 63 | [服务列表恢复与 Demo 自动发布](63.service-history-and-demo-publication.md) | 重启展示保存服务、实时状态授权、Demo 一键发布、端口冲突处理与退出清理 |
+| 64 | [QP Tunnel 内网穿透、拓扑与端口规划](64.qp-tunnel-port-topology.md) | 连接设备优先、二级导航、Internal 推送与访问拓扑、显式公网端口；多设备注册/预留/目录/ACL 的后续设计 |
+| 65 | [上界与天道：八卦总览、字诀与组合操作](65.shangjie-tiandao-command-design.md) | 道家与易学来源、文本/语音统一命令、权限与恢复、应用/资源/流程市场；仅设计，尚未实现 |
+| 66 | [上界：AI 与游戏融合的应用平台](66.ai-and-game-integrated-market.md) | 可玩主菜单与工作台、界桥拼图、AI 向导、真实状态与游戏存档、市场可选贡献；仅设计与概念演示 |
+
+AI 与游戏融合方向见 [66](66.ai-and-game-integrated-market.md)：平台可以安装软件和游玩游戏，主菜单提供世界与工作台两种视图；游戏、AI 与字诀共用受限能力入口，游戏存档与真实软件状态分别管理，当前仍为设计与概念演示。
+
+平台与交互探索见 [65](65.shangjie-tiandao-command-design.md)：以八卦总览与字诀入口组织能力，规划文本、语音和有限组合操作；命令、语音、市场与品牌均为设计建议，不取代当前 QP Tunnel 实现或现场验收结论。
+
+产品定位与最新导航先读 [64](64.qp-tunnel-port-topology.md)：v1.0 是内网穿透工具，连接设备为默认首项；发布者从 Internal 推送部署 Domestic，查看真实拓扑及端口映射。多 Internal 共用 Domestic 和服务互访仍为后续设计，本轮未打包部署。
+
+服务列表和 Demo 最新交互见 [63](63.service-history-and-demo-publication.md)：保存记录自动展示，启动时按需授权并自动发布，冲突才设置端口。只读记录不代表在线，隔离验证不代表已更新现场包。
+
+**最新实现先读 [62](62.qp-tunnel-unified-device-access.md)：** 单窗口、设备密码直接认证与只访问已发布端口的策略处于源码集成/验证；本轮未现场部署，Mac 手动联网未验收。现役仍为 60 记录的 renderer 2。旧 8 位一次性资料码与本轮 12 位设备密码分开理解。
 
 目标用户、使用流程和发布前优先级先读 [55](55.qp-tunnel-1.0-users-and-release-quality.md)。
 
@@ -74,9 +89,9 @@
 
 v1.0 发布说明候选稿见 [57](57.qp-tunnel-v1.0-release-notes.md)，统一设备与插件路线设计见 [58](58.device-directory-and-plugin-roadmap.md)。发布说明不代表所有平台和现场项目已验收，设计也不等于已经提供中央目录或插件安装功能。
 
-Connect 最新体验见 [56](56.connect-history-and-diagnostics.md)：重启恢复上次入口，最近设备可切换/忘记；重新登录后明确连接，历史记录不代表在线。诊断显示失败步骤、检查时间和处理办法；只完成隔离重启与网络夹具验证，真实跨机验收另行记录。
+Connect 历史与诊断见 [56](56.connect-history-and-diagnostics.md)：重启恢复公开入口，最近设备可切换/忘记；仍需重新认证，历史记录不代表在线。诊断显示失败步骤、检查时间和处理办法；本轮设备密码路径由 62 接续，真实跨机验收另行记录。
 
-**当前入口：QP Tunnel 1.0 候选范围先读 [54](54.qp-tunnel-1.0.md)。** 新增 HTTP、自动证书、数字配对、统一桌面和 Demo 均区分源码、隔离验证与现场验收，未自动升级现役服务。上一轮端口自动分配与 Windows/Domestic 现场结果保留在 [53](53.automatic-service-ports-and-simple-ui.md)；Mac 手机热点 H2I 仍待用户实测反馈。
+**历史候选范围见 [54](54.qp-tunnel-1.0.md)，当前统一入口与授权边界以 62 为准。** HTTP、自动证书、数字配对、统一桌面和 Demo 区分源码、隔离验证与现场验收，不自动升级现役服务。端口自动分配历史结果保留在 [53](53.automatic-service-ports-and-simple-ui.md)，最新现场 HTTP/HTTPS 结果见 60；Mac 手机热点 H2I 仍待实测。
 
 **接着做：Windows 服务映射同端口失败先读 52；Mac Connect 导入/登录与本机运维 Token 看 51；Internal 重启后的状态核对与草稿提示看 50；Connect 开发、Mac 应用/分发包看 49；当前集成与 Core 来源看 47，prod 归档看 48，审计过程看 46；产品现场结果看 45，再按需看 44–39 的历史排障；按 33 的任务门槛推进。** 业务目标端口、Internal 网关端口和 Domestic 公网端口可独立设置；本机业务可访问不证明网关已绑定或公网发布成功。Connect 使用 .h2i.json 与账号密码，Ops Token 仅在 Internal 本机显式授权查看，Domestic 不持有；公网用户管理 UI 尚未接入。缺少授权读取受保护运行状态时应显示未知，不判为未安装或服务故障；本轮修复不代表现场升级。Connect 默认不需要 v1 目录，开发与成品共享安装身份和网络归属；Mac 真实打包、签名与跨机 H2I 仍需在 Mac 验收。当前已按 main 主线选取 prod Core、客户端选址、平台引擎与验收素材；不整体合并 prod，不修改既有运行快照。此前已实测 Windows/Domestic 网关升级、公网管理入口、HTTP 服务发布/范围切换/改端口/停用，以及 H2I 登录、租约、peer 同步和撤权；独立 Mac 的实际隧道、split DNS 与业务访问仍待验收。P0/P1 未整体完成，Docker/K8s 与多机高可用仍是后续。prod 的同号文档来自另一条路线，不直接覆盖这里的产品决策。
 

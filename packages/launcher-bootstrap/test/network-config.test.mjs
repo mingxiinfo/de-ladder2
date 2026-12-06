@@ -52,11 +52,11 @@ test('H2I users are separate /32 peers with bounded, unique addresses and keys',
   assert.throws(() => renderNetworkConfig(profile(), { ...o, h2iPeers: [{ id: 'home-2', address: '10.204.0.4', publicKey: o.keys.internal.publicKey }] }), { code: 'INVALID_PEERS' });
 });
 
-test('Domestic relay scopes forwarding to client→Internal and established replies, never WAN NAT', () => {
+test('Domestic base relay denies clients until the services controller installs exact ports', () => {
   const result = renderNetworkConfig(profile(), options()), script = result.domestic.firewallApplyScript;
   const iface = result.interfaces.domestic;
-  assert.ok(script.includes(`-i ${iface} -o ${iface} -s 10.204.0.0/24 -d 10.203.0.2/32 -j ACCEPT`));
-  assert.ok(script.includes(`-i ${iface} -o ${iface} -s 10.203.0.2/32 -d 10.204.0.0/24 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT`));
+  assert.ok(!script.includes(`-i ${iface} -o ${iface} -s 10.204.0.0/24 -d 10.203.0.2/32 -j ACCEPT`));
+  assert.ok(!script.includes(`-i ${iface} -o ${iface} -s 10.203.0.2/32 -d 10.204.0.0/24 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT`));
   assert.ok(script.includes(`-i ${iface} -j DROP`));
   assert.ok(script.includes(`-o ${iface} -j DROP`));
   assert.match(script, /sysctl -w net\.ipv4\.ip_forward=1/);
@@ -80,8 +80,8 @@ test('OpenVPN owns the site addresses while H2I WireGuard relays only authorized
   assert.match(result.domestic.wireguard, /# H2I home\n\[Peer\]/);
   assert.equal(result.artifacts.some(file => file.target === 'internal' && file.path.includes('wireguard')), false);
   const firewall = result.domestic.firewallApplyScript;
-  assert.ok(firewall.includes(`-i ${wg} -o ${site} -s 10.204.0.0/24 -d 10.203.0.2/32 -j ACCEPT`));
-  assert.ok(firewall.includes(`-i ${site} -o ${wg} -s 10.203.0.2/32 -d 10.204.0.0/24 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT`));
+  assert.ok(!firewall.includes(`-i ${wg} -o ${site} -s 10.204.0.0/24 -d 10.203.0.2/32 -j ACCEPT`));
+  assert.ok(!firewall.includes(`-i ${site} -o ${wg} -s 10.203.0.2/32 -d 10.204.0.0/24 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT`));
   assert.ok(firewall.includes(`-i ${site} -j DROP`));
   assert.ok(firewall.includes(`-o ${site} -j DROP`));
   assert.match(firewall, /-p tcp --dport 1194 -j ACCEPT/);
@@ -111,7 +111,7 @@ test('DNS port forwarding preserves the client address and original Internal:53 
     assert.match(remove, /changed DNS forwarding chain/);
     assert.doesNotMatch(apply + remove, /SNAT|MASQUERADE|-F PREROUTING|-P PREROUTING|-t nat -A OUTPUT/);
     const site = result.interfaces.site ?? result.interfaces.domestic;
-    assert.ok(apply.includes(`-i ${result.interfaces.domestic} -o ${site} -s 10.204.0.0/24 -d 10.203.0.2/32 -j ACCEPT`));
+    assert.ok(!apply.includes(`-i ${result.interfaces.domestic} -o ${site} -s 10.204.0.0/24 -d 10.203.0.2/32 -j ACCEPT`));
     assert.ok(apply.includes(`-i ${result.interfaces.domestic} -j DROP`));
     assert.ok(result.internal.requiredIngress.every(rule => rule.ports.includes(15353)));
     const changed = structuredClone(p); changed.internal.ports.dns = 15354;

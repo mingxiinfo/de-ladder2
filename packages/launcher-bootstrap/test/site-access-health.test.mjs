@@ -120,7 +120,7 @@ test('probe rejects arbitrary target paths and unavailable or replaced deploymen
   assert.equal(result.code, 'SITE_ACCESS_CA_UNAVAILABLE'); assert.doesNotMatch(JSON.stringify(result), /secret/);
 });
 
-test('snapshot merges concurrent refreshes, expires healthy evidence, rejects stale completion and cancels on close', async t => {
+test('snapshot retains the last check while refreshing, marks stale evidence and isolates deployments', async t => {
   const { config } = await fixture(t, (_req, res) => res.end('ok'));
   let now = 100, calls = 0; const pending = [];
   const cache = new SiteAccessHealth({ now: () => now, ttlMs: 100,
@@ -128,15 +128,52 @@ test('snapshot merges concurrent refreshes, expires healthy evidence, rejects st
   for (let i = 0; i < 10; i++) assert.equal(cache.snapshot(config).status, 'unknown');
   await tick(); assert.equal(calls, 1);
   pending[0].resolve({ status: 'healthy', code: 'SITE_ACCESS_OK' }); await tick();
-  assert.equal(cache.snapshot(config).status, 'healthy'); assert.equal(calls, 1);
-  now += 101; assert.equal(cache.snapshot(config).status, 'unknown'); await tick(); assert.equal(calls, 2);
+  const checked = cache.snapshot(config);
+  assert.equal(checked.status, 'healthy'); assert.equal(checked.stale, false); assert.equal(checked.checking, false); assert.equal(calls, 1);
+  now += 101;
+  assert.deepEqual(cache.snapshot(config), { ...checked, checking: true, stale: true }); await tick(); assert.equal(calls, 2);
+  assert.deepEqual(cache.snapshot(config), { ...checked, checking: true, stale: true }, 'polling does not reset the last result or its time');
   const changed = structuredClone(config); changed.profile.deploymentId = 'another-owned-deployment';
   assert.equal(cache.snapshot(changed).status, 'unknown'); assert.equal(pending[1].signal.aborted, true); await tick();
   pending[1].resolve({ status: 'healthy', code: 'SITE_ACCESS_OK' }); await tick();
   assert.equal(cache.snapshot(changed).status, 'unknown', 'old request cannot publish into the new deployment');
+  assert.equal(cache.snapshot(changed).checkedAt, null);
   pending[2].resolve({ status: 'failed', code: 'SITE_ACCESS_TIMEOUT', message: 'private-raw-error' }); await tick();
   assert.equal(cache.snapshot(changed).status, 'failed'); assert.doesNotMatch(JSON.stringify(cache.snapshot(changed)), /private/);
-  now += 101; cache.snapshot(changed); await tick(); cache.close();
+  const failed = cache.snapshot(changed);
+  now += 101; assert.deepEqual(cache.snapshot(changed), { ...failed, checking: true, stale: true }); await tick(); cache.close();
   assert.equal(pending[3].signal.aborted, true); assert.equal(cache.snapshot(changed).status, 'unknown');
+  assert.equal(cache.snapshot(changed).checking, false);
   pending[3].resolve({ status: 'healthy', code: 'SITE_ACCESS_OK' }); await tick();
+});
+
+test('default refresh interval preserves completed results across slow status polling', async t => {
+  const { config } = await fixture(t, (_req, res) => res.end('ok'));
+  let now = 100, calls = 0;
+  const cache = new SiteAccessHealth({ now: () => now, probe: async () => { calls++; return { status: 'healthy', code: 'SITE_ACCESS_OK' }; } });
+  t.after(() => cache.close());
+  assert.equal(cache.snapshot(config).checking, true); await tick();
+  const first = cache.snapshot(config);
+  for (let i = 0; i < 4; i++) { now += 6000; assert.deepEqual(cache.snapshot(config), first); }
+  assert.equal(calls, 1);
+  now += 6000;
+  assert.deepEqual(cache.snapshot(config), { ...first, checking: true, stale: true }); await tick();
+  assert.equal(calls, 2); assert.equal(cache.snapshot(config).stale, false);
+  assert.notEqual(cache.snapshot(config).checkedAt, first.checkedAt);
+});
+
+test('outer deadline completes an unresponsive probe and ignores its late success', async t => {
+  const { config } = await fixture(t, (_req, res) => res.end('ok'));
+  let resolveProbe, signal;
+  const cache = new SiteAccessHealth({ timeoutMs: 30, probe: (_config, options) => {
+    signal = options.signal; return new Promise(resolve => { resolveProbe = resolve; });
+  } });
+  t.after(() => cache.close());
+  assert.equal(cache.snapshot(config).checking, true); await tick();
+  await new Promise(resolve => setTimeout(resolve, 60));
+  const timedOut = cache.snapshot(config);
+  assert.equal(timedOut.status, 'failed'); assert.equal(timedOut.code, 'SITE_ACCESS_TIMEOUT');
+  assert.equal(timedOut.checking, false); assert.equal(timedOut.stale, false); assert.equal(signal.aborted, true);
+  resolveProbe({ status: 'healthy', code: 'SITE_ACCESS_OK' }); await tick();
+  assert.deepEqual(cache.snapshot(config), timedOut);
 });

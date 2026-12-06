@@ -81,7 +81,7 @@ test('same-name tunnel endpoints use an independent configured SSH target and ne
 });
 test('elevated pairing accepts only a fixed action and saved revision, never destination or secret', () => {
   const message = args => ({ type: 'request', id: '1', method: 'pairing', args: [args] });
-  for (const action of ['status', 'create', 'revoke']) assert.doesNotThrow(() => validateRuntimeRequest(message({ action, expectedRevision: 1 })));
+  for (const action of ['status', 'create', 'revoke','device-status','device-rotate','device-revoke']) assert.doesNotThrow(() => validateRuntimeRequest(message({ action, expectedRevision: 1 })));
   for (const input of [{ action: 'exchange', expectedRevision: 1 }, { action: 'create', expectedRevision: 0 }, { action: 'create', expectedRevision: 1, host: 'evil.test' }]) assert.throws(() => validateRuntimeRequest(message(input)));
 });
 test('Demo API is local authenticated, starts a real loopback service and closes it with the console', async t => {
@@ -121,7 +121,11 @@ test('Demo port changes require local authorization and validated parameters, pr
   const conflict = await call(restart, { port: occupied.address().port }); assert.equal(conflict.status, 422);
   assert.equal((await conflict.json()).code, 'DEMO_PORT_IN_USE');
   const current = await fetch(app.url + '/api/demo', { headers: { Authorization: 'Bearer ' + app.token } }).then(response => response.json());
-  assert.deepEqual(current, first);
+  const { publication: failedPublication, ...currentLocal } = current;
+  const { publication: initialPublication, ...firstLocal } = first;
+  assert.deepEqual(currentLocal, firstLocal);
+  assert.equal(failedPublication.error.code, 'DEMO_PORT_IN_USE');
+  assert.equal(failedPublication.serviceId, initialPublication.serviceId);
   assert.equal((await fetch(first.healthUrl).then(response => response.json())).instanceId, first.instanceId);
   const same = await call(restart, { port: first.port }).then(response => response.json());
   assert.equal(same.instanceId, first.instanceId); assert.equal(same.startedAt, first.startedAt); assert.equal(same.requests, 1);

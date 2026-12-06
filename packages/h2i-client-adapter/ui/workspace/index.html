@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'"><title>QP Tunnel</title><link rel="stylesheet" href="styles.css"></head>
+<body>
+  <aside>
+    <div class="brand"><img src="../assets/qpjoy-mark.svg" width="34" height="38" alt=""><div><strong>QP Tunnel</strong><span>内网穿透 · v1.0</span></div></div>
+    <nav aria-label="主导航">
+      <button type="button" data-route="connect" aria-current="page">连接设备</button>
+      <details class="nav-group" open>
+        <summary>内网穿透</summary>
+        <div class="nav-children">
+          <button type="button" data-route="setup">部署公网入口</button>
+          <button type="button" data-route="device">本机设备</button>
+          <button type="button" data-route="services">发布服务</button>
+          <button type="button" data-route="topology">设备拓扑</button>
+        </div>
+      </details>
+      <button type="button" data-route="settings">设置</button>
+    </nav>
+  </aside>
+  <main id="workspace-placeholder" aria-live="polite"><h1 id="workspace-title">连接设备</h1><p id="workspace-message">正在打开…</p><button type="button" id="workspace-retry" hidden>重试</button></main>
+  <script src="app.js"></script>
+</body></html>

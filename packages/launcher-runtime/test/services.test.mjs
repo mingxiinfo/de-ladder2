@@ -148,6 +148,44 @@ test('service manager is idempotent, checks revision, and reconciles a lost Dome
  await assert.rejects(manager.put({...input,requestId:'request-stale'}),{code:'SERVICE_REVISION_CONFLICT'});
  await assert.rejects(manager.put({...input,services:[]}),{code:'SERVICE_REQUEST_CONFLICT'});
 });
+test('the current unconfirmed request can be retried once its remote status is available',async t=>{
+ let unavailable=true,remoteRevision=0,remoteGeneration=null,applies=0;
+ const {manager}=await managerFixture(t,'normal',{remote:async(_runtime,request)=>{
+  if(request.kind==='services.status')return unavailable?{status:'unknown'}:{status:'status',capability:'services-v1',revision:remoteRevision,generation:remoteGeneration};
+  if(request.kind==='services.plan')return {status:'planned'};
+  applies++;remoteRevision=request.revision;remoteGeneration=request.generation;return {status:'applied'};
+ }});
+ const input={expectedRevision:0,requestId:'request-current-unconfirmed',services:[rule()]};
+ const accepted=await manager.put(input),failed=await finished(manager,input.requestId);
+ assert.equal(failed.error.code,'SERVICE_REMOTE_UNCONFIRMED');assert.equal(applies,0);
+ unavailable=false;
+ assert.deepEqual(await manager.put(input),accepted);
+ assert.equal((await finished(manager,input.requestId)).status,'completed');assert.equal(applies,1);
+ const status=await manager.get();assert.equal(status.revision,1);assert.deepEqual(status.appliedServices,[rule()]);
+});
+
+test('an unconfirmed request cannot replay an old full list after a later writer advances the revision',async t=>{
+ let unavailable=true,remoteRevision=0,remoteGeneration=null,applies=0;
+ const {manager,files}=await managerFixture(t,'normal',{remote:async(_runtime,request)=>{
+  if(request.kind==='services.status')return unavailable?{status:'unknown'}:{status:'status',capability:'services-v1',revision:remoteRevision,generation:remoteGeneration};
+  if(request.kind==='services.plan')return {status:'planned'};
+  applies++;remoteRevision=request.revision;remoteGeneration=request.generation;return {status:'applied'};
+ }});
+ const stale={expectedRevision:0,requestId:'request-old-unconfirmed',services:[rule()]};
+ await manager.put(stale);assert.equal((await finished(manager,stale.requestId)).error.code,'SERVICE_REMOTE_UNCONFIRMED');
+ // 协调器已读取旧任务，但另一个写入者在其重放 PUT 之前更新了业务配置。
+ const observed=await manager.get();assert.equal(observed.task.id,stale.requestId);
+ unavailable=false;
+ const business={...rule(48082),id:'another-business',name:'另一项业务'},fresh={expectedRevision:observed.revision,requestId:'request-new-business',services:[rule(),business]};
+ const accepted=await manager.put(fresh);assert.equal((await finished(manager,fresh.requestId)).status,'completed');
+ const before=structuredClone(files.get(join('/fixture','services.json'))),gateway=structuredClone(files.get(join('/fixture','gateway-desired.json')));
+ await assert.rejects(manager.put(stale),{code:'SERVICE_REVISION_CONFLICT'});
+ assert.deepEqual(files.get(join('/fixture','services.json')),before);assert.deepEqual(files.get(join('/fixture','gateway-desired.json')),gateway);assert.equal(applies,1);
+ assert.equal(manager.task(stale.requestId).status,'failed');
+ assert.deepEqual(await manager.put(fresh),accepted);assert.equal(applies,1);
+ const status=await manager.get();assert.equal(status.revision,2);assert.deepEqual(status.services,fresh.services.slice().sort((a,b)=>a.id.localeCompare(b.id)));assert.deepEqual(status.appliedServices,status.services);
+});
+
 test('failed remote apply restores last confirmed local listeners, preserving desired editable config',async t=>{
  const {manager,files}=await managerFixture(t,'reject'),input={expectedRevision:0,requestId:'request-failed',services:[rule()]};await manager.put(input);
  assert.equal((await finished(manager,input.requestId)).status,'failed');const status=await manager.get();assert.equal(status.services.length,1);assert.deepEqual(status.appliedServices,[]);

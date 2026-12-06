@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { BootstrapState, PersistentTasks, PreflightTasks } from '../src/state.mjs';
 import { InstallController } from '../src/install-controller.mjs';
+import { createPlan } from '../src/plan.mjs';
 
 const profile = JSON.parse(await readFile(new URL('../examples/windows-internal.example.json', import.meta.url), 'utf8'));
 const adminPassword = 'private-admin-password-test';
@@ -180,4 +181,52 @@ test('a different saved configuration does not inherit the prior installation pr
   assert.equal(current.status.taskId, null); assert.equal(current.status.serviceReady, false);
   assert.deepEqual(current.status.stages, []);
   assert.ok((await x.state.tasks()).some(task => task.kind === 'installation' && task.status === 'completed'));
+});
+
+async function saveDraft(state, draft) {
+  const current = await state.setup();
+  return state.saveSetup({ expectedRevision: current.revision, expectedProfileRevision: current.profileRevision,
+    step: 1, view: 'setup', auth: current.auth, adminAccount: current.adminAccount, draft });
+}
+
+test('a persisted changed or incomplete draft hides completed steps and cannot submit the old saved installation after restart', async t => {
+  const x = await fixture(t);
+  const completed = await x.install.submit(x.body); await x.install.settled();
+  const history = await x.state.task(completed.taskId), before = [...x.calls];
+  for (const mutate of [value => { value.domestic.ssh.host = '203.0.113.28'; }, value => { value.internal.ports.dns = 15354; }, value => { value.domestic.ssh.host = ''; }]) {
+    const draft = structuredClone(profile); mutate(draft); await saveDraft(x.state, draft);
+    const reopenedState = new BootstrapState(x.directory); await reopenedState.initialize();
+    const reopened = new InstallController(reopenedState, x.preflight, x.runtime);
+    const current = await reopened.snapshot();
+    assert.equal(current.status.phase, 'idle'); assert.equal(current.status.profileMatches, false);
+    assert.equal(current.status.taskId, null); assert.equal(current.status.serviceReady, false); assert.deepEqual(current.status.stages, []);
+    assert.equal(current.capabilities.start, false); assert.match(current.capabilities.reason, /重新查看配置/);
+    await assert.rejects(reopened.submit(x.body), /当前向导配置尚未应用/);
+    await assert.rejects(reopened.submit({ ...x.body, requestId: randomUUID() }), /当前向导配置尚未应用/);
+    assert.deepEqual(x.calls, before); assert.deepEqual(await x.state.task(completed.taskId), history);
+  }
+  await saveDraft(x.state, null);
+  assert.equal((await x.install.snapshot()).status.serviceReady, true);
+  assert.equal((await x.install.submit(x.body)).taskId, completed.taskId);
+  assert.deepEqual(x.calls, before);
+});
+
+test('equivalent normalized checkpoint profiles keep their valid installation evidence', async t => {
+  const x = await fixture(t); await x.install.submit(x.body); await x.install.settled();
+  const draft = structuredClone(profile); draft.internal.dataDir = draft.internal.dataDir.replaceAll('\\', '/');
+  assert.equal(createPlan(draft).profileDigest, createPlan(profile).profileDigest);
+  await saveDraft(x.state, draft);
+  const current = await x.install.snapshot();
+  assert.equal(current.status.phase, 'completed'); assert.equal(current.status.serviceReady, true);
+  assert.equal(current.capabilities.start, true);
+});
+
+test('a matching historical task cannot claim a different prepared runtime is ready or allow installation', async t => {
+  const x = await fixture(t); await x.install.submit(x.body); await x.install.settled();
+  const snapshot = x.runtime.snapshot;
+  x.runtime.snapshot = async () => { const runtime = await snapshot(); runtime.status.profileMatches = false; return runtime; };
+  const current = await x.install.snapshot();
+  assert.equal(current.status.serviceReady, false); assert.equal(current.capabilities.start, false);
+  assert.match(current.capabilities.reason, /已保存配置与已准备服务不一致/);
+  await assert.rejects(x.install.submit({ expectedRevision: 1, requestId: randomUUID() }), /不同配置/);
 });

@@ -805,6 +805,8 @@ export interface UserCenterAppAccess {
 }
 
 export interface UserCenterUser {
+  /** Native device credential generation; never accepted from public user/profile input. */
+  nativeDevice?: { deploymentId: string; deviceCode: string; credentialVersion: number; accessExpiresAt: string };
   /** Trusted first signup provenance; absent on historical accounts, never an authorization claim. */
   registration?: {
     source: { issuer: string; clientId: string; appId: string; appOrigin: string };
@@ -835,6 +837,7 @@ export interface UserCenterUser {
  * data, roles, and tokens remain deliberately excluded.
  */
 export interface UserCenterUserIdentity {
+  nativeDevice?: UserCenterUser['nativeDevice'];
   userId: string;
   account: string;
   displayName: string;

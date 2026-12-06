@@ -38,7 +38,7 @@ export function launchBackend(options, { spawnProcess = spawn } = {}) {
   const request = (type, extra = {}) => new Promise((resolve, reject) => {
     if (finished) { resolve({ decision: 'closed' }); return; }
     if (!child.connected) { reject(new Error('后台连接已断开，请保留现有任务和状态。')); return; }
-    const id = randomUUID(), timer = setTimeout(() => { pending.delete(id); reject(new Error('后台仍在处理，请稍后重试；未强制停止。')); }, 90_000);
+    const id = randomUUID(), timer = setTimeout(() => { pending.delete(id); reject(new Error('后台仍在处理，请稍后重试；未强制停止。')); }, type === 'quit' ? 180_000 : 90_000);
     pending.set(id, { resolve, reject, timer });
     child.send({ type, id, ...extra }, error => { if (error) { clearTimeout(timer); pending.delete(id); reject(error); } });
   });

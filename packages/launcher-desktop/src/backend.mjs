@@ -21,12 +21,33 @@ export async function runBackend(options, channel = process) {
   const status = async () => {
     const saved = await bootstrap.state.profile(), runtime = await bootstrap.runtime.snapshot(saved);
     const tasks = await bootstrap.state.tasks();
-    return { busy: bootstrap.installation.busy || runtime.status.busy || tasks.some(task => ['queued', 'running'].includes(task.status)),
+    return { busy: bootstrap.installation.busy || runtime.status.busy || bootstrap.demo?.status().publication?.busy === true || tasks.some(task => ['queued', 'running'].includes(task.status)),
       managedHere: runtime.status.managedHere, systemServiceInstalled: runtime.status.systemServiceInstalled };
   };
-  let closing = false, disconnectedTimer;
+  let closing = null, closed = false, disconnectedTimer, retryAfter = 0;
   const send = message => { if (channel.connected) channel.send(message, () => {}); };
-  const close = async ({ disconnect = true } = {}) => { if (closing) return; closing = true; clearInterval(disconnectedTimer); await bootstrap.close(); if (disconnect) channel.disconnect?.(); };
+  const assertIdle = saved => {
+    bootstrap.installation.assertIdle(); bootstrap.runtime.assertProfileChangeAllowed(saved.profile ?? {});
+    if (bootstrap.demo?.status().publication?.busy === true) throw new Error('Demo 映射操作正在执行，请稍候再退出。');
+  };
+  const close = ({ disconnect = true } = {}) => {
+    if (closed) return Promise.resolve();
+    if (closing) return closing;
+    closing = (async () => {
+      await bootstrap.close();
+      closed = true; clearInterval(disconnectedTimer); disconnectedTimer = null;
+      if (disconnect && channel.connected) channel.disconnect?.();
+    })().catch(error => {
+      if (!closed) {
+        closing = null;
+        // 清理失败仍持有后台与状态锁；断线后降低重试频率，不重复并发清理。
+        retryAfter = Date.now() + 5000;
+        if (!channel.connected) onDisconnect();
+      }
+      throw error;
+    });
+    return closing;
+  };
   const handle = async message => {
     if (!message || !/^[a-z0-9-]{1,80}$/.test(message.id ?? '') || !['status', 'quit'].includes(message.type)) return;
     try {
@@ -38,7 +59,7 @@ export async function runBackend(options, channel = process) {
       }
       // No await between the final synchronous guards and beginClose. New mutations are rejected.
       const saved = await bootstrap.state.profile();
-      try { bootstrap.installation.assertIdle(); bootstrap.runtime.assertProfileChangeAllowed(saved.profile ?? {}); }
+      try { assertIdle(saved); }
       catch { send({ id: message.id, decision: 'busy' }); return; }
       await close({ disconnect: false });
       if (channel.connected) await new Promise(resolve => channel.send({ id: message.id, decision: 'closed' }, resolve));
@@ -47,15 +68,15 @@ export async function runBackend(options, channel = process) {
   };
   channel.on('message', message => { void handle(message); });
   const onDisconnect = () => {
-    if (closing || disconnectedTimer) return;
+    if (closed || disconnectedTimer) return;
     // A crashed shell must not abort an installation. Finish accepted tasks first.
     let checking = false;
     disconnectedTimer = setInterval(async () => {
-      if (checking) return; checking = true;
+      if (checking || closing || Date.now() < retryAfter) return; checking = true;
       try {
         if (!(await status()).busy) {
           const saved = await bootstrap.state.profile();
-          bootstrap.installation.assertIdle(); bootstrap.runtime.assertProfileChangeAllowed(saved.profile ?? {});
+          assertIdle(saved);
           await close();
         }
       } catch { /* Keep the owned backend alive if state cannot be verified. */ }

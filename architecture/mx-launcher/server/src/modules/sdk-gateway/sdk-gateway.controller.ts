@@ -11,12 +11,14 @@ import {
   Header,
   Headers,
   HttpException,
+  HttpCode,
   HttpStatus,
   Inject,
   Ip,
   NotFoundException,
   Param,
   Post,
+  ServiceUnavailableException,
   UnauthorizedException
 } from '@nestjs/common';
 
@@ -53,6 +55,16 @@ export class SdkGatewayController {
     @Inject(PLATFORM_STORE) private readonly store: PlatformStore,
     private readonly feishuAuth: FeishuAuthService
   ) {}
+
+  @Post('internal/v1/native-device/access')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async nativeDeviceAccess(@Body() _body: unknown, @Headers(INTERNAL_OPS_TOKEN_HEADER) opsToken: string | undefined) {
+    assertInternalOpsToken(opsToken);
+    // The reviewed native runtime supplies deployment and applied-firewall validation.
+    // A generic Core instance must never mint these credentials.
+    throw new ServiceUnavailableException('Native device access is unavailable');
+  }
 
   @Get('internal/v1/sdk/gateway/manifest')
   async manifest() {

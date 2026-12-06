@@ -48,7 +48,7 @@ test('port overview separates actual public listeners from loopback and private 
   const output = setup.context.deploymentConnections(profile), rows = Array.from(output.rows), byName = name => rows.find(row => row.name === name);
   assert.equal(byName('HTTPS 管理入口').route, `admin.example.test:8443 → ${profile.network.internalAddress}:18444`);
   assert.equal(byName('SSH 控制').route, 'ssh.example.test:2222');
-  assert.equal(byName('H2I / WireGuard').route, 'relay.example.test:51888');
+  assert.equal(byName('设备连接入口').route, 'relay.example.test:51888');
   assert.equal(byName('本机 API').route, '127.0.0.1:18091'); assert.match(byName('本机 API').scope, /^非公网/);
   assert.equal(byName('本机数据库').route, '127.0.0.1:15433'); assert.match(byName('本机数据库').scope, /^非公网/);
   assert.equal(byName('内网 DNS').route, `${profile.access.dns.server}:53 → ${profile.network.internalAddress}:15354`);
@@ -56,19 +56,41 @@ test('port overview separates actual public listeners from loopback and private 
   assert.match(output.guidance, /TCP 8443、TCP 2222、UDP 51888/);
   assert.match(output.guidance, /TUN 代理.*站点回源路由/); assert.match(output.guidance, /不代表端口已连通/);
   assert.doesNotMatch(output.guidance, /18091|18444|15354|15433|TCP 53|UDP 53/);
-  assert.equal(byName('OpenVPN 站点隧道'), undefined);
+  assert.equal(byName('兼容连接入口'), undefined);
 });
 
-test('OpenVPN adds its configured transport while retaining the H2I WireGuard listener', () => {
+test('legacy compatibility connections retain both listeners without exposing engine names', () => {
   const setup = fixture(); setup.profile.network.site = { driver: 'openvpn', transport: 'tcp', port: 1195 };
-  const output = setup.context.deploymentConnections(setup.profile), openvpn = output.rows.find(row => row.name === 'OpenVPN 站点隧道');
+  const output = setup.context.deploymentConnections(setup.profile), openvpn = output.rows.find(row => row.name === '兼容连接入口');
   assert.equal(openvpn.scope, '公网 · TCP'); assert.ok(openvpn.route.endsWith(':1195'));
-  assert.match(openvpn.note, /客户端仍使用 WireGuard/);
-  assert.ok(output.rows.some(row => row.name === 'H2I / WireGuard' && row.scope === '公网 · UDP'));
+  assert.match(openvpn.note, /其他设备使用设备连接入口/);
+  assert.ok(output.rows.some(row => row.name === '设备连接入口' && row.scope === '公网 · UDP'));
+  assert.doesNotMatch(JSON.stringify(output), /WireGuard|OpenVPN/);
   assert.match(output.guidance, /TCP 1195/);
   setup.profile.internal.ports.dns = 53;
   const dns = setup.context.deploymentConnections(setup.profile).rows.find(row => row.name === '内网 DNS');
   assert.doesNotMatch(dns.note, /转换/); assert.match(dns.note, /未向公网开放 53/);
+});
+
+test('connection summary preserves dated results, suppresses perpetual checking and never greens stale evidence', () => {
+  const { context } = fixture();
+  const now = Date.parse('2026-12-04T12:00:00Z'), checkedAt = new Date(now - 20_000).toISOString();
+  const pending = context.siteHealthPresentation({ status: 'unknown', checkedAt: null, checking: true, message: '正在检查站点访问链路。' }, now);
+  assert.equal(pending.ready, false); assert.equal(pending.checkedText, '尚无检查结果');
+  assert.doesNotMatch(pending.message, /正在|探测|监听/);
+  const healthy = context.siteHealthPresentation({ status: 'healthy', checkedAt, checking: true }, now);
+  assert.equal(healthy.ready, true); assert.match(healthy.message, /最近一次/); assert.match(healthy.checkedText, /最近检查/);
+  for (const health of [
+    { status: 'healthy', checkedAt, stale: true },
+    { status: 'healthy', checkedAt: new Date(now - 60_000).toISOString() },
+    { status: 'healthy', checkedAt: new Date(now + 1).toISOString() },
+    { status: 'healthy', checkedAt: 'invalid' }
+  ]) {
+    const result = context.siteHealthPresentation(health, now);
+    assert.equal(result.ready, false); assert.equal(result.state, 'unknown'); assert.equal(result.label, '待确认');
+  }
+  const failed = context.siteHealthPresentation({ status: 'failed', checkedAt, message: '证书校验失败，请检查部署证书。' }, now);
+  assert.equal(failed.ready, false); assert.equal(failed.state, 'failed'); assert.match(failed.message, /检查部署证书/);
 });
 
 test('missing or unsafe management origins do not link or copy a local bootstrap URL', async () => {

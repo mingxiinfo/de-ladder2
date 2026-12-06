@@ -43,7 +43,10 @@ export function importClientProfile(input,caPem=input?.trust?.caPem,{now=Date.no
   const pin=fingerprint(input.trust?.caFingerprint);
   if(!/^[a-f0-9]{64}$/.test(pin)||pin!==fingerprint(ca.fingerprint256))throw new Error('The CA does not match the profile fingerprint');
   if(input.trust?.publicTls!==undefined&&!['system','deployment-ca'].includes(input.trust.publicTls))throw new Error('Unsupported public TLS trust mode');
+  const deviceAccess=input.deviceAccess;
+  if(deviceAccess!==undefined&&(!deviceAccess||typeof deviceAccess!=='object'||Array.isArray(deviceAccess)||typeof deviceAccess.deviceCode!=='string'||!/^[1-9]\d{8}$/.test(deviceAccess.deviceCode)||deviceAccess.accessScope!=='published-services'))throw new Error('Invalid public device access identifier');
   const profile=freeze({schemaVersion:1,kind:input.kind,deploymentId:input.deploymentId,
+    ...(deviceAccess?{deviceAccess:{deviceCode:deviceAccess.deviceCode,accessScope:'published-services'}}:{}),
     config:{productId:'mx-h2i',bootstrapApiBaseUrl:origin.origin,internalApiBaseUrl:origin.origin,sdkGatewayBaseUrl:origin.origin,
       domesticRelayHost:config.domesticRelayHost,domesticRelayPort:config.domesticRelayPort,splitDnsDomains:dns.matchDomains[0],routePathPreference:'relay',...(apiAddresses?{apiAddresses:[...apiAddresses]}:{})},
     identity:{issuer:input.identity.issuer},network:{subnet:network.subnet,clientSubnet:network.clientSubnet,internalAddress:network.internalAddress,

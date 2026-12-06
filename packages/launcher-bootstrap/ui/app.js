@@ -1,6 +1,7 @@
 import { installNeonSelects } from '/ui-design/select.js';
-import { mountServices } from '/runtime-services/services.js';
+import { mountServices, validateService } from '/runtime-services/services.js';
 import { mountProductFeatures } from '/product-features.js';
+import { renderTopology } from '/topology.js';
 
 const $ = selector => document.querySelector(selector);
 const form = $('#profile-form');
@@ -22,23 +23,71 @@ let connected = false, initialized = false, submitting = false, refreshing = nul
 let setupRevision = 0, setupSignature = '', setupQueue = Promise.resolve(), setupTimer, setupSaving = false, setupConflict = false, setupFailed = false, restoring = false;
 let setupAttempt = null;
 let credentialChoice, elevating = false;
-let localServices = null, localServicesLoading = false, localServicesProfile = null, adminInfo = null, adminLoading = false, adminResetting = false, gatewayUpgrading = false;
+let localServices = null, localServicesLoading = false, localServicesOpening = null, localServicesProfile = null, adminInfo = null, adminLoading = false, adminResetting = false, gatewayUpgrading = false;
 let clientExporting = false, adminTokenLoading = false, adminTokenValue = '', adminTokenGeneration = 0, adminTokenExpiresAt = 0, adminTokenRevision = null, adminTokenTimer;
 let diagnostics = null, diagnosticsLoading = false, diagnosticsExporting = false, diagnosticsAuthorizing = false, diagnosticsTab = 'installation', diagnosticsLoadedAt = 0;
 const selects = installNeonSelects(document);
-const features = mountProductFeatures({ api, getState: () => state, isConnected: () => connected, isPairingView: () => view === 'overview' || view === 'setup' && step === 2, readProfile, ensureElevation, openServices: configureDemoService, showError });
+const features = mountProductFeatures({ api, getState: () => state, isConnected: () => connected, isPairingView: () => view === 'overview' || view === 'setup' && step === 2, readProfile, ensureElevation, openServices: configureDemoService, publishDemo: publishDemoService, showError });
+const workspace = window.qpWorkspace;
+let workspaceRoute = null;
+function applyWorkspaceRoute() {
+  if (!workspaceRoute || !initialized) return;
+  if (workspaceRoute === 'device' && workflow()?.busy) setStep(1, false);
+  else setView(({ device: 'overview', setup: 'setup', services: 'services', topology: 'topology', settings: 'advanced' })[workspaceRoute] || 'overview', false);
+}
+if (workspace?.embedded) {
+  document.documentElement.dataset.workspaceEmbedded = 'true';
+  workspace.onNavigate(route => { if (route === 'connect') return; workspaceRoute = route; applyWorkspaceRoute(); });
+  workspace.onDeactivate(() => {
+    clearAdminToken();
+    for (const id of ['ssh-password', 'admin-password', 'admin-new-password', 'admin-new-password-confirm']) $('#' + id).value = '';
+  });
+}
 
 async function configureDemoService(demo) {
-  // Open a reviewable draft using the same service editor; the user applies it there.
-  await openLocalServices();
-  if (!localServices) return;
+  await openLocalServices({ authorize: true });
+  if (!localServices) throw new Error('无法读取服务配置，请核对后台服务。');
   await localServices.ready;
-  const auto = localServices.controller.state.snapshot?.capabilities?.autoInternalPort;
-  const existing = localServices.controller.state.snapshot?.services?.find(service => service.name === 'QP Tunnel Demo');
-  const service = existing ? { ...existing, upstream: { host: '127.0.0.1', port: demo.port, scheme: 'http' } }
-    : { id: crypto.randomUUID(), name: 'QP Tunnel Demo', protocol: 'http', upstream: { host: '127.0.0.1', port: demo.port, scheme: 'http' }, internalPort: auto ? null : 18080, domesticPort: demo.port, access: 'public', enabled: true };
+  const service = demoServiceDraft(demo);
   setView('services');
-  if (!localServices.edit(service)) notice('请先处理服务页中的未提交修改或运行任务，再添加 Demo。');
+  if (!localServices.edit(service)) throw new Error('请先处理服务页中的未提交修改或运行任务，再设置 Demo 端口。');
+}
+function demoServiceDraft(demo) {
+  const snapshot = localServices?.controller.state.snapshot, id = demo?.publication?.serviceId;
+  if (!id) throw new Error('Demo 发布记录尚未就绪，请重试启动。');
+  const existing = snapshot?.services?.find(service => service.id === id);
+  return existing ? { ...existing, enabled: true, upstream: { host: '127.0.0.1', port: demo.port, scheme: 'http' } }
+    : { ...(demo.publication.service || {}), id, name: 'QP Tunnel Demo', protocol: 'http', upstream: { host: '127.0.0.1', port: demo.port, scheme: 'http' },
+      internalPort: snapshot?.capabilities?.autoInternalPort ? null : demo.publication.service?.internalPort ?? 18080,
+      domesticPort: demo.publication.service?.domesticPort ?? demo.port, access: 'public', enabled: true };
+}
+async function saveDemoService(service, snapshot) {
+  const result = await api('/api/demo/publish', 'POST', { expectedRevision: snapshot.revision, service }, { timeoutMs: 120_000 });
+  state.demo = result; features.update(state, view);
+  return result;
+}
+async function stopDemoService() {
+  state.demo = await api('/api/demo/stop', 'POST', {}, { timeoutMs: 120_000 });
+  features.update(state, view);
+}
+async function publishDemoService(demo) {
+  await openLocalServices({ authorize: true });
+  const model = localServices?.controller;
+  if (!model || model.state.snapshot?.readState?.source !== 'live' || model.state.snapshot?.readState?.readOnly || model.state.snapshot?.capabilities?.readOnly) throw new Error('需要核对本机服务后才能发布 Demo。');
+  if (model.state.dirty || model.state.uncertain || model.active()) throw new Error('请先处理发布服务中的未提交修改或运行任务，再启动 Demo。');
+  const service = demoServiceDraft(demo);
+  try {
+    const portConflict = validateService(service, model.state.snapshot.services, { autoInternalPort: model.state.snapshot.capabilities?.autoInternalPort }).find(message => /端口/.test(message));
+    if (portConflict) throw Object.assign(new Error(portConflict), { code: 'DEMO_PORT_CONFLICT' });
+    const result = await saveDemoService(service, model.state.snapshot);
+    await localServices.refresh(); return result;
+  } catch (error) {
+    // A conflict asks for a port choice; never silently replace somebody else's mapping.
+    if (/PORT|RESERVED/.test(error.code || '') || /端口.*(?:占用|冲突|保留|无法监听)|(?:占用|冲突).*端口/.test(error.message || '')) {
+      await configureDemoService(state.demo || demo);
+    }
+    throw error;
+  }
 }
 
 function field(name) { return form.elements.namedItem(name); }
@@ -58,8 +107,8 @@ function showInstance(instance) {
   $('#instance-details').hidden = false;
 }
 fetch('/api/instance').then(response => response.ok ? response.json() : null).then(value => showInstance(value?.instance)).catch(() => {});
-function workflow() { const current = state?.installation?.status; return current?.profileMatches === false ? null : current; }
-function taskBusy() { return Boolean(state?.installation?.status?.busy || state?.runtime?.status?.busy || elevationStatus()?.requesting || state?.tasks?.some(task => ['queued', 'running'].includes(task.status))); }
+function workflow() { const current = state?.installation?.status; return !isSaved() || current?.profileMatches === false ? null : current; }
+function taskBusy() { return Boolean(state?.demo?.publication?.busy || state?.installation?.status?.busy || state?.runtime?.status?.busy || elevationStatus()?.requesting || state?.tasks?.some(task => ['queued', 'running'].includes(task.status))); }
 function busy() { return submitting || taskBusy() || adminLoading || adminResetting || localServicesLoading || gatewayUpgrading || clientExporting || adminTokenLoading; }
 function isSaved() { return savedSignature !== null && savedSignature === JSON.stringify(readProfile()); }
 function prepared() { return isSaved() && Boolean(state?.runtime?.status?.prepared && state?.runtime?.status?.profileMatches); }
@@ -70,9 +119,15 @@ function completedServiceStopped() { return workflow()?.phase === 'completed' &&
 function configurationLock() {
   const runtime = state?.runtime;
   if (runtime?.service?.status?.installed || runtime?.status?.systemServiceInstalled) return '后台服务已接管配置。本版本暂不支持已部署配置的在线变更，当前可查看和导出设置。';
-  if (runtime?.status?.managedHere) return '请先在“安装”的维护操作中停止本机服务，再修改设置。';
+  if (runtime?.status?.managedHere) return '后台服务正在使用此配置，当前可查看和核对。更换公网服务器需要迁移流程，本版本暂不支持直接改写。';
+  if (hasRuntimeReference()) return '本机已按此配置生成部署身份，当前可查看、核对或继续安装。更换公网服务器需要迁移流程，本版本暂不支持直接改写。';
   if (runtime?.status?.prepared && !runtime.capabilities?.prepare && !busy()) return '当前无法确认配置是否可变更，请先检查后台服务状态。';
   return '';
+}
+function canEditSshCredential() {
+  // Deployment identity stays fixed, but a failed installation may need a fresh SSH password to resume.
+  return !configurationLock() || hasRuntimeReference() && state?.runtime?.service?.status?.installed !== true
+    && !['completed', 'queued', 'running'].includes(state?.installation?.status?.phase);
 }
 function hostUrl(host) { return host ? 'https://' + (host.includes(':') ? '[' + host + ']' : host) : ''; }
 function sshTarget(profile) {
@@ -156,20 +211,41 @@ function localServicesRequest(path, options = {}) {
   if (!/^\/admin-api\/native\/services(?:\/tasks\/[A-Za-z0-9-]{8,80})?$/.test(path) || !['GET', 'PUT'].includes(options.method ?? 'GET')) throw new Error('不支持的服务管理请求。');
   return api(path.replace('/admin-api/native/services', '/api/runtime/services'), options.method ?? 'GET', options.body);
 }
-async function openLocalServices({ authorize = true } = {}) {
-  if (localServicesLoading || localServices || !hasRuntimeReference()) return;
-  if (!authorize && elevationStatus()?.available && !elevationStatus()?.elevated) return;
+function openLocalServices({ authorize = false } = {}) {
+  if (localServicesOpening) return authorize ? localServicesOpening.then(() => openLocalServices({ authorize: true })) : localServicesOpening;
+  if (!state?.profile || localServices && !authorize) return Promise.resolve();
   localServicesLoading = true; update();
+  localServicesOpening = (async () => {
   try {
     if (authorize) await ensureElevation({ purpose: 'administration' });
-    localServicesProfile = state.runtime.status.profileDigest;
-    localServices = mountServices($('#local-services-root'), { request: localServicesRequest, session: { authenticated: true, canManage: true } });
-    await localServices.ready;
-    $('#local-services-access').hidden = true;
+    localServicesProfile = JSON.stringify(state.profile);
+    if (localServices) await localServices.refresh();
+    else {
+      localServices = mountServices($('#local-services-root'), { request: localServicesRequest, session: { authenticated: true, canManage: true },
+        refreshInterval: 30_000, onChange: renderServicesAccess,
+        isManagedService: service => service.id === state?.demo?.publication?.serviceId,
+        saveService: saveDemoService, stopService: stopDemoService });
+      await localServices.ready;
+    }
+    renderServicesAccess(localServices.controller.state);
   } catch (error) {
-    localServices?.destroy(); localServices = null;
+    // Keep an already visible saved list when authorization is cancelled or a live read fails.
     $('#local-services-status').textContent = error.message || '无法连接本机服务，请核对运行状态。';
-  } finally { localServicesLoading = false; update(); }
+    if (authorize) throw error;
+  } finally { localServicesLoading = false; localServicesOpening = null; update(); }
+  })();
+  return localServicesOpening;
+}
+function renderServicesAccess(model) {
+  const read = model?.snapshot?.readState;
+  $('#local-services-access').hidden = Boolean(model?.snapshot && !read?.readOnly && !model.snapshot.capabilities?.readOnly && !read?.code && !model.error);
+  $('#local-services-heading').hidden = Boolean(localServices || model?.snapshot);
+  $('#local-services-status').textContent = read?.message || model?.error || (model?.loading ? '正在读取本机已发布的服务…' : '已保存的服务会自动显示。需要修改或核对实时状态时再授权。');
+  if (view === 'topology') updateTopology();
+}
+function updateTopology() {
+  renderTopology($('#topology-panel'), state?.profile, localServices?.controller.state.snapshot,
+    { error: localServices?.controller.state.error, connected });
 }
 async function loadAdminAccount() {
   if (adminLoading || !hasRuntimeReference()) return;
@@ -324,18 +400,18 @@ function syncHost() {
 }
 function renderFormState() {
   if (!profileBase) return;
-  const readOnly = Boolean(configurationLock());
+  const readOnly = Boolean(configurationLock()), credentialEditable = canEditSshCredential();
   const automaticCertificate = field('access.tls.mode').value === 'letsencrypt';
   $('#certificate-email-field').hidden = !automaticCertificate; $('#certificate-terms-field').hidden = !automaticCertificate;
   field('access.tls.email').required = automaticCertificate;
   field('access.tls.agreeToTerms').required = automaticCertificate;
   features.formChanged();
   $('#ssh-key-field').hidden = $('#ssh-auth').value !== 'key';
-  $('#ssh-password-field').hidden = view === 'advanced' || readOnly || $('#ssh-auth').value !== 'password';
+  $('#ssh-password-field').hidden = view === 'advanced' || !credentialEditable || $('#ssh-auth').value !== 'password';
   const credential = state?.sshCredential;
-  $('#ssh-credential').hidden = !credential?.clearable && ($('#ssh-auth').value !== 'password' || readOnly);
+  $('#ssh-credential').hidden = !credential?.clearable && ($('#ssh-auth').value !== 'password' || !credentialEditable);
   $('#remember-ssh-password').checked = Boolean(credential?.available && credentialChoice !== false);
-  $('#remember-ssh-password').disabled = !credential?.available || busy() || readOnly || $('#ssh-auth').value !== 'password';
+  $('#remember-ssh-password').disabled = !credential?.available || busy() || !credentialEditable || $('#ssh-auth').value !== 'password';
   $('#ssh-password').placeholder = savedSshPassword() ? '已安全保存，留空继续使用' : '';
   $('#ssh-credential-status').textContent = credential?.reason || (!credential?.available ? '当前系统暂不支持保存密码' : savedSshPassword() ? '已由系统加密保存' : credential?.clearable ? '已保存其他连接的密码' : credentialChoice === false ? '仅本次使用' : '使用系统加密保存');
   $('#clear-ssh-password').hidden = !credential?.clearable; $('#clear-ssh-password').disabled = busy() || !connected;
@@ -355,7 +431,7 @@ function updateForm() {
   update();
 }
 function setupValues() {
-  return { profileRevision: revision, step: setupStep, view: view === 'services' ? 'overview' : view, auth: $('#ssh-auth').value,
+  return { profileRevision: revision, step: setupStep, view: ['services', 'topology'].includes(view) ? 'overview' : view, auth: $('#ssh-auth').value,
     adminAccount: $('#admin-account').value.trim(), rememberSshPassword: credentialChoice !== false, draft: configurationLock() && state?.profile ? state.setup?.draft ?? null : isSaved() ? null : readProfile() };
 }
 function checkpointValues(saved) {
@@ -420,13 +496,15 @@ function flushSetup({ force = false } = {}) {
   setupQueue = operation.catch(() => {}); return operation;
 }
 function renderView(focus = true) {
+  const route = ['services', 'topology', 'setup'].includes(view) ? view : view === 'advanced' ? 'settings' : 'device';
+  if (workspace?.embedded && initialized && route !== workspaceRoute) { workspaceRoute = route; void workspace.navigate(route).catch(showError); }
   if (view !== 'advanced' && (adminTokenValue || adminTokenLoading)) clearAdminToken();
   document.body.dataset.view = view;
   $('#setup-steps').hidden = view !== 'setup';
-  $('#page-label').textContent = ({ setup: '安装', overview: '概览', advanced: '高级设置', services: '服务端口' })[view];
-  $('#setup-heading').textContent = view === 'advanced' ? '高级设置' : '连接公网服务器';
-  $('#setup-eyebrow').textContent = view === 'advanced' ? '服务器、访问入口与本机网络' : '让这台电脑可以从外部访问';
-  $('#connect-heading').textContent = view === 'overview' ? '服务概览' : '连接这台电脑';
+  $('#page-label').textContent = ({ setup: '部署公网入口', overview: '本机设备', advanced: '设置', services: '发布服务', topology: '设备拓扑' })[view];
+  $('#setup-heading').textContent = view === 'advanced' ? '高级设置' : '填写公网服务器';
+  $('#setup-eyebrow').textContent = view === 'advanced' ? '服务器与本机设置' : '第 1 步 · 在这台 Internal 电脑上操作';
+  $('#connect-heading').textContent = view === 'overview' ? '本机设备' : '发布与访问';
   $('#overview-eyebrow').hidden = !state?.profile;
   $('#advanced-settings').open = view === 'advanced';
   document.title = 'QP Tunnel · ' + $('#page-label').textContent;
@@ -434,25 +512,26 @@ function renderView(focus = true) {
     const active = button.dataset.view === view; button.classList.toggle('is-active', active);
     if (active) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
   }
-  for (const panel of document.querySelectorAll('[data-panel]')) panel.hidden = view === 'services' || Number(panel.dataset.panel) !== step;
+  for (const panel of document.querySelectorAll('[data-panel]')) panel.hidden = ['services', 'topology'].includes(view) || Number(panel.dataset.panel) !== step;
   $('#local-services-panel').hidden = view !== 'services'; $('#local-admin-panel').hidden = view !== 'advanced';
+  $('#topology-panel').hidden = view !== 'topology';
   for (const item of document.querySelectorAll('[data-step]')) {
     const index = Number(item.dataset.step);
     item.classList.toggle('is-active', index === step); item.classList.toggle('is-complete', index < step);
     if (index === step) item.setAttribute('aria-current', 'step'); else item.removeAttribute('aria-current');
   }
   scheduleSetup(); update();
-  if (focus) { (view === 'services' ? $('#local-services-heading') : ['#setup-heading', '#install-heading', '#connect-heading'].map(selector => $(selector))[step]).focus({ preventScroll: true }); window.scrollTo({ top: 0, behavior: 'auto' }); }
+  if (focus) { (view === 'topology' ? $('#topology-heading') : view === 'services' ? $('#local-services-heading') : ['#setup-heading', '#install-heading', '#connect-heading'].map(selector => $(selector))[step]).focus({ preventScroll: true }); window.scrollTo({ top: 0, behavior: 'auto' }); }
 }
 function setStep(value, focus = true) {
   view = 'setup'; setupStep = step = Math.max(0, Math.min(2, value)); renderView(focus);
 }
 function setView(value, focus = true) {
   if (view === 'advanced' && value !== 'advanced') { $('#admin-new-password').value = ''; $('#admin-new-password-confirm').value = ''; }
-  view = ['overview', 'advanced', 'services'].includes(value) ? value : 'setup';
+  view = ['overview', 'advanced', 'services', 'topology'].includes(value) ? value : 'setup';
   step = view === 'overview' ? 2 : view === 'advanced' ? 0 : isSaved() ? setupStep : 0;
   renderView(focus);
-  if (view === 'services') void openLocalServices({ authorize: false });
+  if (['services', 'topology'].includes(view)) void openLocalServices({ authorize: false });
 }
 function reveal(input) { if (view !== 'advanced') setStep(0); for (let parent = input?.parentElement; parent; parent = parent.parentElement) if (parent.tagName === 'DETAILS') parent.open = true; }
 function showError(error) {
@@ -464,7 +543,7 @@ function showError(error) {
 }
 function validate(includePassword = false) {
   syncHost();
-  if ($('#site-driver').value === 'openvpn' && !state?.capabilities?.siteOpenvpn) { notice('当前安装包未提供 OpenVPN 运行组件。', 'error'); return false; }
+  if ($('#site-driver').value === 'openvpn' && !state?.capabilities?.siteOpenvpn) { notice('当前安装包未提供兼容连接组件，请使用标准连接。', 'error'); return false; }
   if ($('#ssh-auth').value === 'password' && !state?.capabilities?.sshPassword) { notice('当前安装包不支持 SSH 密码登录，请选择密钥或本机 SSH 身份。', 'error'); return false; }
   const invalid = [...form.elements].find(input => input.willValidate && !input.disabled && (input.name || input.id === 'openvpn-port' && $('#site-driver').value === 'openvpn') && !input.validity.valid);
   if (invalid) { reveal(invalid); invalid.reportValidity(); return false; }
@@ -575,12 +654,12 @@ function deploymentConnections(profile) {
     { name: '本机 API', scope: '非公网 · TCP', route: endpoint('127.0.0.1', internal.ports.api), note: '仅本机回环监听，不直接发布。' },
     { name: '本机数据库', scope: '非公网 · TCP', route: endpoint('127.0.0.1', internal.database.port), note: '仅本机回环监听，不直接发布。' },
     { name: 'SSH 控制', scope: '公网 · TCP', route: endpoint(domestic.ssh.host, domestic.ssh.port), note: '用于部署与管理，限制为可信管理来源。' },
-    { name: 'H2I / WireGuard', scope: '公网 · UDP', route: endpoint(network.endpoint.host, network.endpoint.port), note: site?.driver === 'openvpn' ? '客户端通过 WireGuard 接入 Domestic。' : '客户端与 Internal 主动连接 Domestic。' }
+    { name: '设备连接入口', scope: '公网 · UDP', route: endpoint(network.endpoint.host, network.endpoint.port), note: '设备通过此端口连接公网服务器。' }
   ];
   const publicPorts = ['TCP ' + httpsPort, 'TCP ' + domestic.ssh.port, 'UDP ' + network.endpoint.port];
   if (access.tls.mode === 'letsencrypt') { rows.push({ name: 'HTTP / 自动证书', scope: '公网 · TCP', route: endpoint(origin.hostname, 80), note: '用于证书签发与自动续期，其他请求跳转 HTTPS。' }); publicPorts.push('TCP 80'); }
   if (site?.driver === 'openvpn') {
-    rows.push({ name: 'OpenVPN 站点隧道', scope: '公网 · ' + site.transport.toUpperCase(), route: endpoint(network.endpoint.host, site.port), note: 'Internal 主动连接 Domestic；H2I 客户端仍使用 WireGuard。' });
+    rows.push({ name: '兼容连接入口', scope: '公网 · ' + site.transport.toUpperCase(), route: endpoint(network.endpoint.host, site.port), note: '本机主动连接公网服务器，其他设备使用设备连接入口。' });
     publicPorts.push(site.transport.toUpperCase() + ' ' + site.port);
   }
   rows.push({ name: '内网 DNS', scope: '非公网 · TCP / UDP', route: endpoint(access.dns.server, 53) + ' → ' + endpoint(network.internalAddress, internal.ports.dns), note: internal.ports.dns === 53 ? '仅经 H2I 隧道访问，未向公网开放 53。' : '由 Domestic 转换端口；仅经 H2I 隧道访问，未向公网开放 53。' });
@@ -604,31 +683,43 @@ async function copyManagementUrl() {
   try { await navigator.clipboard.writeText(url); notice('管理地址已复制。', 'success'); }
   catch { notice('无法访问剪贴板，请选中地址复制。', 'error'); }
 }
+function siteHealthPresentation(health, now = Date.now()) {
+  const checked = Date.parse(health?.checkedAt || ''), age = now - checked;
+  const dated = Number.isFinite(checked) && age >= 0;
+  const fresh = dated && age < 60_000 && health?.stale !== true;
+  const checkedText = dated ? '最近检查：' + new Date(checked).toLocaleString() + (fresh ? '' : ' · 结果已过期') : '尚无检查结果';
+  if (health?.status === 'healthy' && fresh) return { label: '检查通过', state: 'healthy', ready: true, checkedText,
+    message: '最近一次入口连接检查通过。公网访问还需在另一网络打开已发布的服务验证。' };
+  if (health?.status === 'failed' && fresh) return { label: '检查未通过', state: 'failed', ready: false, checkedText,
+    message: health.message || '入口连接检查未通过，请查看安装与运行记录。' };
+  return { label: '待确认', state: 'unknown', ready: false, checkedText,
+    message: dated ? '上次检查结果已过期，目前无法确认连接是否可用。请查看安装与运行记录。' : '连接状态尚未确认。请在安装与运行记录中核对服务，或打开已发布的服务验证。' };
+}
 function update() {
   if (!profileBase) return;
   features.update(state, view);
   renderFormState();
   const profile = readProfile(), install = workflow(), phase = install?.phase || 'idle', locked = busy() || !connected || Boolean(state?.taskError);
-  const runtime = state?.runtime, ready = serviceReady(), settingsLock = configurationLock(), inspectionRequired = runtimeInspectionRequired(), serviceStopped = completedServiceStopped();
+  const runtime = state?.runtime, ready = isSaved() && state?.installation?.status?.profileMatches !== false && serviceReady(), settingsLock = configurationLock(), inspectionRequired = runtimeInspectionRequired(), serviceStopped = completedServiceStopped();
   if ((adminTokenValue || adminTokenLoading) && (!connected || adminTokenRevision !== state?.revision || adminTokenValue && Date.now() >= adminTokenExpiresAt)) clearAdminToken();
   $('#reveal-admin-token').disabled = locked || !hasRuntimeReference();
   $('#reveal-admin-token').textContent = adminTokenLoading ? '正在读取…' : '授权查看';
   $('#load-local-services').disabled = locked || localServicesLoading || !hasRuntimeReference();
-  $('#load-local-services').textContent = localServicesLoading ? '正在读取配置…' : elevationStatus()?.available && !elevationStatus()?.elevated ? '授权读取服务配置' : '读取服务配置';
+  $('#load-local-services').textContent = localServicesLoading ? '正在读取配置…' : elevationStatus()?.available && !elevationStatus()?.elevated ? '授权核对并编辑' : '核对实时状态';
   if (!hasRuntimeReference()) $('#local-services-status').textContent = '请先准备并启动本机服务，再管理转发端口。';
   $('#load-admin-account').disabled = locked || adminLoading || !hasRuntimeReference();
   $('#load-admin-account').textContent = adminLoading ? '正在读取…' : elevationStatus()?.available && !elevationStatus()?.elevated ? '授权读取账号' : '读取账号信息';
   $('#admin-reset-submit').disabled = locked || !adminInfo;
   $('#admin-new-password').disabled = locked || !adminInfo; $('#admin-new-password-confirm').disabled = locked || !adminInfo;
   if (adminInfo && adminInfo.expectedRevision !== state?.revision) { adminInfo = null; $('#local-admin-details').hidden = true; $('#admin-password-reset').hidden = true; $('#admin-new-password').value = ''; $('#admin-new-password-confirm').value = ''; $('#local-admin-status').textContent = '配置已变化，请重新读取实际账号。'; }
-  if (localServices && localServicesProfile !== runtime?.status?.profileDigest) { localServices.destroy(); localServices = null; $('#local-services-access').hidden = false; $('#local-services-status').textContent = '部署已变化，请重新打开服务管理。'; }
+  if (localServices && localServicesProfile !== JSON.stringify(state?.profile)) { localServices.destroy(); localServices = null; $('#local-services-access').hidden = false; $('#local-services-status').textContent = '部署已变化，正在读取对应服务。'; }
   const upgrade = runtime?.gatewayUpgrade;
   const upgradeTask = state?.tasks?.find(task => task.kind === 'runtime' && task.scope === 'upgrade-gateway' && task.profileDigest === runtime?.status?.profileDigest);
   $('#gateway-upgrade').disabled = locked || !upgrade?.available;
   $('#gateway-upgrade-status').textContent = gatewayUpgrading ? '正在提交组件更新…' : upgradeTask && ['queued', 'running'].includes(upgradeTask.status) ? '组件正在更新，实际进度见下方日志与诊断。' : upgradeTask?.status === 'failed' ? upgradeTask.error : upgradeTask?.status === 'completed' ? '网关组件已完成更新。' : upgrade?.reason || (upgrade?.available ? '更新会短暂重启 QP Tunnel 后台服务，不会停止业务进程。' : '当前安装尚不支持此更新入口。');
   $('#draft-status').textContent = setupFailed ? setupValues().draft ? '草稿未保存' : '向导偏好未保存' : setupSaving ? '正在保存草稿…' : isSaved() ? '配置已保存' : JSON.stringify(setupValues()) === setupSignature ? '草稿已保存' : '等待保存草稿';
   const hasHistory = Boolean(state?.profile || state?.setup?.draft?.domestic?.ssh.host || workflow()?.taskId);
-  $('#setup-history').hidden = !hasHistory || view === 'services';
+  $('#setup-history').hidden = !hasHistory || view !== 'setup';
   $('#setup-history-label').textContent = taskBusy() ? '安装正在进行' : state?.runtime?.service?.status?.installed ? '已有安装记录' : ['failed', 'blocked', 'interrupted'].includes(phase) ? '上次安装尚未完成' : '已保留设置和进度';
   $('#resume-setup').hidden = view === 'setup'; $('#resume-setup').disabled = locked;
   $('#restart-setup').disabled = locked || setupConflict;
@@ -642,14 +733,18 @@ function update() {
   $('#trust-host').disabled = locked || Boolean(settingsLock) || !hostKey?.fingerprint || Boolean(hostKey.revoked || hostKey.changed || hostKey.change);
   $('#edit-button').disabled = busy();
   $('#edit-button').textContent = settingsLock ? '查看配置' : '← 修改配置';
-  for (const control of form.elements) if (control.name || ['ssh-auth', 'site-driver', 'openvpn-port', 'openvpn-transport', 'admin-password', 'ssh-password'].includes(control.id)) control.disabled = Boolean(settingsLock || state?.installation?.status?.busy || state?.runtime?.status?.busy || submitting);
+  const credentialEditable = canEditSshCredential();
+  for (const control of form.elements) if (control.name || ['ssh-auth', 'site-driver', 'openvpn-port', 'openvpn-transport', 'admin-password', 'ssh-password'].includes(control.id)) {
+    const credential = credentialEditable && (control.id === 'ssh-password' || control.id === 'ssh-auth' && !state?.profile?.domestic.ssh.identityFile);
+    control.disabled = Boolean(settingsLock && !credential || state?.installation?.status?.busy || state?.runtime?.status?.busy || submitting);
+  }
   for (const item of document.querySelectorAll('[data-step]')) item.disabled = Number(item.dataset.step) === 1 ? !isSaved() : Number(item.dataset.step) === 2 ? !ready : false;
   const caps = state?.capabilities || {};
   $('#ssh-auth option[value=password]').disabled = !caps.sshPassword;
+  $('#ssh-auth option[value=key]').disabled = Boolean(settingsLock && !state?.profile?.domestic.ssh.identityFile);
   $('#site-driver option[value=openvpn]').disabled = !caps.siteOpenvpn;
   $('#install-server').textContent = profile.domestic.ssh.host || '公网服务器';
   $('#install-local').textContent = names[profile.internal.os] || '这台电脑';
-  $('#install-protocol').textContent = profile.network.site?.driver === 'openvpn' ? 'OpenVPN' : 'WireGuard';
   const stages = install?.stages?.length ? install.stages : ['检查本机', '连接公网服务器', '准备本机服务', '部署站点网络', '启动后台服务'].map((title, index) => ({ id: String(index), title, status: 'pending' }));
   const current = stages.find(stage => stage.status === 'running');
   $('#install-status').textContent = current?.title || (phase === 'completed' && !ready ? inspectionRequired ? '安装已完成，待授权核对状态' : serviceStopped ? '安装已完成，服务已停止' : '安装已完成，状态待核对' : phaseNames[phase]) || '状态待确认';
@@ -665,7 +760,7 @@ function update() {
     if (iconState === 'running') { const base = document.createElementNS('http://www.w3.org/2000/svg', 'path'); base.setAttribute('d', 'M5 15v5h14v-5'); svg.append(base); }
     statusIcon.replaceChildren(svg);
   }
-  $('#install-detail').textContent = phase === 'completed' ? ready ? '后台服务已启动。' : inspectionRequired ? '当前窗口没有读取受保护运行状态的权限。授权仅核对已有服务，不会重新安装。' : serviceStopped ? '后台服务已停止，可以启动已有服务。' : '安装记录已完成，目前无法确认服务状态。请刷新状态或查看运行日志。' : phase === 'interrupted' ? '上次安装已停止，请核对结果后重试。' : phase === 'running' || phase === 'queued' ? '进度会自动更新。' : phase === 'idle' ? '安装公网入口、隧道和本机后台服务。' : '处理下方问题后可以重试。';
+  $('#install-detail').textContent = !isSaved() ? '配置已修改，请返回上一步保存并核对。此前的安装结果不适用于这份配置。' : phase === 'completed' ? ready ? '后台服务已启动。' : inspectionRequired ? '下方勾选是此配置的安装记录。当前运行状态需授权核对，不会重新安装。' : serviceStopped ? '后台服务已停止，可以启动已有服务。' : '下方勾选是此配置的安装记录，目前无法确认运行状态。请刷新状态或查看运行日志。' : phase === 'interrupted' ? '上次安装已停止，请核对结果后重试。' : phase === 'running' || phase === 'queued' ? '进度会自动更新。' : phase === 'idle' ? '安装公网入口、隧道和本机后台服务。' : '处理下方问题后可以重试。';
   const stageList = $('#install-stages'); stageList.replaceChildren();
   for (const [index, stage] of stages.entries()) {
     const row = node('li'); row.dataset.status = stage.status;
@@ -696,20 +791,23 @@ function update() {
   $('#runtime-status').textContent = runtimeNames[runtime?.status?.phase] || runtime?.capabilities?.reason || '状态待确认';
   // Overview always describes the saved deployment, never an unsaved settings draft.
   const deployed = state?.profile, actualPrepared = savedRuntimePrepared();
-  const actualReady = ready;
+  const actualReady = serviceReady();
   const actualNetwork = actualPrepared && runtime?.network?.status?.phase === 'completed';
   $('#overview-empty').hidden = Boolean(deployed); $('#overview-content').hidden = !deployed;
   renderOverviewConnections();
+  if (view === 'topology') updateTopology();
   $('#service-badge').textContent = !deployed ? '尚未设置' : !connected ? '连接已断开' : actualReady ? '服务运行中' : '状态待确认';
   $('#service-status').textContent = !connected ? '无法确认' : runtime?.service?.status?.ready ? '常驻运行中' : actualReady ? '临时运行中' : runtimeNames[runtime?.status?.phase] || '待确认';
   $('#service-status').dataset.ready = String(connected && actualReady);
-  $('#overview-protocol').textContent = deployed?.network.site?.driver === 'openvpn' ? 'OpenVPN' : 'WireGuard';
   const health = runtime?.network?.status?.health;
-  $('#network-status').textContent = !connected ? '无法确认' : health ? ({ healthy: '健康', failed: '异常', unknown: '状态待确认' })[health.status] || '状态待确认' : actualNetwork ? '已配置' : '未完成';
-  $('#network-status').dataset.health = connected ? health?.status || '' : 'unknown';
-  $('#network-status').dataset.ready = String(connected && health?.status === 'healthy');
-  $('#connection-readiness').className = 'notice' + (connected && health?.status === 'failed' ? ' notice--error' : '');
-  $('#connection-readiness').textContent = !connected ? '控制台连接中断，暂时无法确认服务状态。' : inspectionRequired ? '请在安装页面授权核对已有服务的运行状态。' : health?.status === 'failed' ? health.message || '站点隧道异常，请查看安装状态。' : health?.status === 'unknown' ? health.message || '站点隧道状态待确认。' : !actualNetwork ? '站点网络尚未完成，外部客户端暂时不能连接。' : !actualReady ? '后台服务尚未就绪。' : '请在外部网络验证登录和内网访问。';
+  const healthView = siteHealthPresentation(health), confirmed = connected && actualNetwork && actualReady && !inspectionRequired;
+  $('#network-status').textContent = !connected ? '无法确认' : inspectionRequired || !actualReady ? '待确认' : !actualNetwork ? '未完成' : health ? healthView.label : '已配置';
+  $('#network-status').dataset.health = confirmed ? healthView.state : 'unknown';
+  $('#network-status').dataset.ready = String(confirmed && healthView.ready);
+  $('#connection-readiness').className = 'notice' + (confirmed && healthView.state === 'failed' ? ' notice--error' : '');
+  $('#connection-readiness').textContent = !connected ? '控制台连接中断，暂时无法确认服务状态。' : inspectionRequired ? '请在安装页面授权核对已有服务的运行状态。' : !actualNetwork ? '连接通道尚未配置完成，请继续安装。' : !actualReady ? '后台服务尚未就绪，请查看安装与运行记录。' : healthView.message;
+  $('#connection-checked-at').textContent = healthView.checkedText;
+  $('#connection-checked-at').hidden = !connected || inspectionRequired || !actualNetwork;
   for (const id of ['#client-profile', '#advanced-client-profile']) {
     $(id).disabled = locked || !canExportClientProfile();
     $(id).textContent = clientExporting ? '正在导出…' : inspectionRequired ? '授权导出连接资料' : '导出连接资料';
@@ -748,6 +846,7 @@ async function refresh() {
       if (pending && state.tasks?.some(task => task.requestId === pending.requestId)) storage.remove(installKey);
     }
     update(); renderTasks(); updateDiagnosticActions();
+    if (initialized && ['services', 'topology'].includes(view) && !localServices && !localServicesLoading) void openLocalServices({ authorize: false });
     if (initialized && view === 'setup' && step === 1 && (oldPhase !== 'completed' || !wasReady) && workflow()?.phase === 'completed' && serviceReady()) setView('overview');
     if (initialized && !setupFailed) scheduleSetup();
     return state;
@@ -879,7 +978,8 @@ $('#clear-ssh-password').addEventListener('click', async () => {
 $('#reload-setup').addEventListener('click', () => location.reload());
 $('#discard-settings').addEventListener('click', () => { if (!busy() && state?.profile) { fillProfile(state.profile, { preserveAuth: true }); $('#ssh-password').value = ''; $('#admin-password').value = ''; updateForm(); notice(); } });
 for (const button of document.querySelectorAll('.primary-nav [data-view]')) button.addEventListener('click', () => setView(button.dataset.view));
-$('#load-local-services').addEventListener('click', () => { void openLocalServices(); });
+for (const button of document.querySelectorAll('[data-topology-view]')) button.addEventListener('click', () => setView(button.dataset.topologyView));
+$('#load-local-services').addEventListener('click', () => { void openLocalServices({ authorize: true }).catch(showError); });
 $('#load-admin-account').addEventListener('click', () => { void loadAdminAccount(); });
 $('#admin-password-reset-form').addEventListener('submit', resetAdminPassword);
 $('#reveal-admin-token').addEventListener('click', () => { void revealAdminToken(); });
@@ -972,7 +1072,7 @@ try {
   else if (remembered?.revision && remembered.view === 'setup' && remembered.step === 0) setStep(0, false);
   else if (initial.runtime?.service?.status?.installed || workflow()?.phase === 'completed' || remembered?.view === 'overview') setView('overview', false);
   else setStep(serviceReady() ? 2 : Math.min(1, setupStep), false);
-  initialized = true; updateForm();
+  initialized = true; applyWorkspaceRoute(); updateForm();
   if (!taskBusy()) await flushSetup().catch(() => {});
   storage.remove(draftKey); storage.remove(stepKey); storage.remove(viewKey);
 } catch (error) { setConnected(false); showError(error); }

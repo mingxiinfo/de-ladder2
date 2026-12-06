@@ -1,4 +1,5 @@
-/* QP Tunnel Internal: shared desktop and browser presentation. */
+/* QP Tunnel: shared desktop and browser presentation. */
+html[data-workspace-embedded=true] .sidebar{display:none}html[data-workspace-embedded=true] .main-shell{margin-left:0}html[data-workspace-embedded=true] .setup{max-width:1120px}html[data-workspace-embedded=true] .web-console{display:none}
 .qpjoy-theme{
   color-scheme:light;--qp-bg-1:#fff;--qp-bg-2:#f7f8fd;--qp-bg-3:#fff;--qp-bg-4:#f1f3fb;--qp-bg-input:#fff;--qp-bg-hover:#f0efff;--qp-bg-active:#eceaff;
   --qp-primary:#625afa;--qp-primary-hover:#5148e5;--qp-primary-pressed:#453bd4;--qp-on-primary:#fff;--qp-danger:#cd3547;--qp-danger-foreground:#a92537;--qp-warning:#95660f;--qp-success:#278965;
@@ -48,5 +49,37 @@ body[data-view=advanced] .setup-purpose { display: none; }
 .feature-facts dt { color: var(--qp-text-3, #747b91); }
 .feature-facts dd { margin: 0; }
 .pairing-card { padding-top: 24px; margin-top: 24px; border-top: 1px solid #e1e3ef; }
+.connection-checked-at { margin: -12px 0 20px; font-size: 11px; }
 #pairing-code, #pairing-password { font-size: 22px; letter-spacing: .08em; font-weight: 700; }
 @media (max-width: 600px) { .feature-facts > div { grid-template-columns: 1fr; gap: 4px; } }
+.nav-group-label{padding:16px 20px 5px;font-size:11px;color:var(--qp-text-3)}
+.brand span{white-space:nowrap;letter-spacing:.02em}
+.setup-route{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px;border:1px solid var(--qp-line);border-radius:12px;background:#fff;margin-top:16px}
+.setup-route strong{font-size:12px}.setup-route span{color:var(--qp-primary);white-space:nowrap}
+.publish-next{display:flex;gap:12px;margin-top:20px;flex-wrap:wrap}
+body[data-view=topology] .setup{width:min(100%,1180px)}
+body[data-view=topology] .connect-shortcut,html[data-workspace-embedded=true] .connect-shortcut{display:none}
+.topology-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;list-style:none;padding:0;margin:0 0 22px}
+.topology-steps button{display:flex;align-items:center;gap:10px;width:100%;padding:14px;border:1px solid var(--qp-line);border-radius:12px;color:var(--qp-text-1);background:#fff;text-align:left;cursor:pointer;font:inherit;font-size:13px}
+.topology-steps button:hover{border-color:var(--qp-primary)}
+.topology-steps b{display:grid;place-items:center;border-radius:50%;width:26px;height:26px;flex-shrink:0;color:var(--qp-primary);background:#f0edff}
+.topology-diagram{margin:0;padding:26px;border:1px solid var(--qp-line);border-radius:16px;background:#fff}
+.topology-diagram figcaption{font-size:16px;font-weight:600;margin-bottom:24px}
+.topology-flow{display:grid;grid-template-columns:minmax(0,1fr) 70px minmax(0,1.2fr) 70px minmax(0,1fr);align-items:center}
+.topology-device{display:flex;flex-direction:column;gap:12px;min-height:164px;justify-content:center;padding:18px;border:1px solid var(--qp-line);border-radius:12px;background:#fafbfe;overflow-wrap:anywhere}
+.topology-device>span{font-size:12px;color:var(--qp-text-2)}
+.topology-device strong{font-size:16px;line-height:1.5}.topology-device code{font-size:12px;line-height:1.6;color:var(--qp-text-2)}
+.topology-domestic{border-color:#cdc6fb;background:#f7f5ff}
+.topology-arrow{text-align:center;font-size:11px;color:var(--qp-text-3)}.topology-arrow b{display:block;font-size:28px;font-weight:400;color:var(--qp-primary)}
+.topology-push{display:flex;align-items:center;flex-wrap:wrap;gap:10px 18px;margin-top:22px;padding:16px 0;border-top:1px dashed var(--qp-line);font-size:12px;color:var(--qp-text-2)}
+.topology-push code{overflow-wrap:anywhere}.topology-push strong{color:var(--qp-primary)}
+.topology-access{display:grid;grid-template-columns:1fr 1fr;gap:18px;border-top:1px solid var(--qp-line);padding-top:16px}
+.topology-access p{font-size:12px;line-height:1.8;margin:0;color:var(--qp-text-2)}.topology-access strong{display:block;color:var(--qp-text-1);margin-bottom:4px}
+.topology-scope{font-size:12px;line-height:1.8;padding:15px 2px;color:var(--qp-text-2)}
+.topology-ports{padding:24px;border:1px solid var(--qp-line);border-radius:16px;background:#fff}.topology-ports h2{margin:0;font-size:17px}
+.topology-ports>p{font-size:12px;line-height:1.8;margin:8px 0}.topology-table-scroll{overflow:auto;margin:18px 0}
+.topology-ports table{width:100%;border-collapse:collapse;text-align:left;font-size:12px}.topology-ports th{background:#f6f7fb;white-space:nowrap;font-weight:500;color:var(--qp-text-2)}
+.topology-ports th,.topology-ports td{padding:13px 12px;border-bottom:1px solid var(--qp-line);min-width:90px;max-width:240px;overflow-wrap:anywhere;line-height:1.7}
+.topology-empty{padding:20px 0;color:var(--qp-text-3)}.topology-rule{padding-top:14px;border-top:1px solid var(--qp-line);color:var(--qp-text-2)}
+@media(max-width:760px){.topology-flow{grid-template-columns:1fr}.topology-device{min-height:110px}.topology-arrow{display:flex;align-items:center;justify-content:center;gap:12px;padding:6px}.topology-arrow b{transform:rotate(90deg)}.topology-access{grid-template-columns:1fr}.topology-steps{gap:6px}.topology-steps button{flex-direction:column;align-items:flex-start;padding:12px;font-size:12px}.topology-diagram,.topology-ports{padding:20px}.setup-route{flex-wrap:wrap}}
+@media(max-width:650px){.nav-group-label{display:none}.primary-nav{flex-wrap:wrap}.sidebar{align-items:flex-start}.brand{padding-top:7px}}

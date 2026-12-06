@@ -5,6 +5,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assertReviewedSource, installNativePolicy } from './native-policy.mjs';
 import { installNativeH2iPolicy } from './h2i-profile.mjs';
+import { installNativeDevicePolicy } from './native-device-policy.mjs';
 
 const samePath = (a, b) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 
@@ -71,6 +72,7 @@ export async function startNativeCore(configFile = process.env.MX_NATIVE_RUNTIME
   ]);
   const hooks = installNativePolicy({ PostgresStore, LauncherNetworkController, domain, runtime });
   const h2i = installNativeH2iPolicy({ PostgresStore, LauncherNetworkController, SdkGatewayController, MinCaveService, domain, runtime });
+  installNativeDevicePolicy({ SdkGatewayController, domain, runtime });
   process.stdout.write(JSON.stringify({ event: 'native.core.policy', ...hooks }) + '\n');
   process.stdout.write(JSON.stringify({ event: 'native.core.h2i_policy', ...h2i }) + '\n');
   await compiled('index.js');

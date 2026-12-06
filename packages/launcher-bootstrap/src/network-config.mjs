@@ -213,7 +213,8 @@ function firewall(profile, suffix, role, wg, lan) {
       `-i ${site} -s ${network.internalAddress}/32 -j ACCEPT`, `-i ${wg} -j DROP`, ...(openvpn ? [`-i ${site} -j DROP`] : []),
     ] });
     chains.push({ table: 'filter', base: 'FORWARD', name: `QPL${suffix}${short}FW`, rules: [
-      ...targets.flatMap(target => [`-i ${wg} -o ${site} -s ${network.clientSubnet} -d ${target} -j ACCEPT`, `-i ${site} -o ${wg} -s ${target} -d ${network.clientSubnet} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT`]),
+      // The services controller installs the exact published ports and DNS.
+      // A missing controller must never expose every Internal/LAN port.
       `-i ${wg} -j DROP`, `-o ${wg} -j DROP`,
       ...(openvpn ? [`-i ${site} -j DROP`, `-o ${site} -j DROP`] : []),
     ] });

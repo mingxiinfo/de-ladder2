@@ -584,7 +584,7 @@ def check_program(program):
     exec(program[:program.index('\ntry: status = verify()')], namespace)
     expected=namespace['EXPECTED']; m=expected['manifest']; policy=expected['policy']; root=expected['root']
     assert len(expected['chains'])==3 and len(expected['hooks'])==3
-    assert len(expected['chains']['filter:'+policy['forwardChain']]) >= 6
+    assert len(expected['chains']['filter:'+policy['forwardChain']]) >= 4
     def read_owned(file):
         name=pathlib.Path(file).name
         if name=='peer-policy.json':
@@ -603,7 +603,8 @@ def check_program(program):
         {'table':'nat','base':'PREROUTING','chain':'QPSfixturePR','position':2},
         {'table':'nat','base':'POSTROUTING','chain':'QPSfixturePO','position':1}]
     services={'policy':lambda:expected['servicesPolicy'],
-        'accept':lambda data:{'status':'unknown' if scenario=='services-pending' else 'status','capability':'services-v1','revision':1 if 'services' in scenario else 0,'services':[],'generation':'fixture'},
+        'accept':lambda data:{'status':'unknown' if scenario=='services-pending' else 'status','capability':'services-v1','serviceAccess':'published-services','rendererVersion':3,'revision':1 if 'services' in scenario else 0,'services':[],'generation':'fixture'},
+        'access_jump':lambda p:['-m','comment','--comment','qpjoy-service-access','-j','QPAfixtureD'],
         'render':lambda *args:{'firewall':{'hooks':service_hooks}}}
     runpy.run_path=lambda file,run_name: peer if file.endswith(('peer-sync.py','peer-sync-base.py')) else services if file.endswith('services-sync.py') else auth
     def run(args,**kwargs):
@@ -628,6 +629,7 @@ def check_program(program):
             rows=expected['chains'].get(key)
             if rows is None: rows=[hook['rule'] for hook in expected['hooks'] if hook['table']==table and hook['chain']==chain]
             rows=list(rows)
+            if table=='filter' and chain==policy['forwardChain']: rows.insert(1,'-m comment --comment qpjoy-service-access -j QPAfixtureD')
             if 'services' in scenario:
                 for hook in service_hooks:
                     if hook['table']==table and hook['base']==chain:

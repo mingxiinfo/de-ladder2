@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { createServicesController, createBrowserTransport, mountServices, newService, validateService, serviceState, serviceEndpoint } from '../ui/services/services.js';
+import { createServicesController, createBrowserTransport, mountServices, newService, validateService, serviceState, serviceEndpoint, publicPortPlan } from '../ui/services/services.js';
 
 const service = (changes = {}) => ({ ...newService('workspace'), name: '项目工作台', internalPort: 18080, domesticPort: 18080, ...changes });
 const snapshot = (changes = {}) => ({ revision: 0, appliedRevision: 0, services: [], appliedServices: [], task: null,
@@ -29,6 +29,43 @@ test('HTTP links use HTTPS, scope selects the actual listener, and untrusted hos
   assert.equal(serviceEndpoint(service({ access: 'public' }), { ...ports, publicHost: 'javascript:alert(1)' }), '');
 });
 
+test('public port suggestions respect transport, applied mappings and system reservations without changing input', () => {
+  const rule = service({ access: 'public', domesticPort: 3001 }), original = clone(rule);
+  const other = service({ id: 'other', access: 'public', domesticPort: 3001, name: '已有网站' });
+  const plan = publicPortPlan(rule, [other], { appliedServices: [{ ...other, domesticPort: 3002 }], reserved: { domestic: { tcp: [3003], udp: [] } } });
+  assert.match(plan.message, /TCP 3001.*已有网站/); assert.equal(plan.suggested, 3004);
+  assert.deepEqual(rule, original);
+  assert.equal(publicPortPlan(rule, [{ ...other, protocol: 'udp' }]).suggested, null);
+  assert.equal(publicPortPlan(rule, [{ ...other, enabled: false }]).suggested, null);
+  assert.equal(publicPortPlan(rule, [rule], { appliedServices: [rule] }).suggested, null);
+  assert.equal(publicPortPlan({ ...rule, access: 'h2i' }, [other]).message, '');
+  assert.equal(publicPortPlan({ ...rule, enabled: false }, [other]).message, '');
+  assert.equal(publicPortPlan({ ...rule, domesticPort: 65535 }, [{ ...other, domesticPort: 65535 }]).suggested, 1024);
+  assert.match(publicPortPlan({ ...rule, domesticPort: 443 }, [], { reserved: { domestic: { tcp: [443] } } }).message, /保留/);
+  assert.ok(validateService({ ...rule, domesticPort: 443 }, [], { reserved: { domestic: { tcp: [443] } } }).some(message => /公网端口.*保留/.test(message)));
+});
+
+test('port conflicts are visible before submission and the suggested port is chosen explicitly', async t => {
+  const dom = domFixture(), writes = [];
+  const other = service({ id: 'other', name: '已有网站', access: 'public', domesticPort: 8080 });
+  const current = snapshot({ services: [other], appliedServices: [other], capabilities: { protocols: ['http', 'tcp', 'udp'], autoInternalPort: true }, ports: { publicHost: 'example.test', reserved: { domestic: { tcp: [8081] } } } });
+  const ui = mountServices(dom.root, { session: { authenticated: true, canManage: true }, pollInterval: 60000,
+    request: async (_path, options) => { if (options.method === 'GET') return clone(current); writes.push(options.body); return { taskId: 'new-public', revision: 1 }; } });
+  t.after(() => ui.destroy()); await ui.ready; await dom.root.emit('click', dom.action('add'));
+  assert.equal(dom.role('domestic-port-field').hidden, true);
+  dom.field('name').value = '新网站'; dom.field('access').value = 'public'; await dom.field('access').emit('change');
+  assert.equal(dom.role('domestic-port-field').hidden, false); assert.equal(dom.role('port-conflict').hidden, false);
+  assert.match(dom.role('port-conflict-message').textContent, /8080.*已有网站/);
+  assert.equal(Number(dom.field('domesticPort').value), 8080); assert.equal(dom.action('suggest-public-port').textContent, '使用 8082');
+  await dom.role('editor').emit('submit'); assert.equal(writes.length, 0); assert.match(dom.role('form-error').textContent, /Domestic.*使用/);
+  await dom.root.emit('click', dom.action('suggest-public-port'));
+  assert.equal(Number(dom.field('domesticPort').value), 8082); assert.equal(dom.role('port-conflict').hidden, true); assert.equal(writes.length, 0);
+  dom.field('upstreamPort').value = '3001'; await dom.field('upstreamPort').emit('input');
+  assert.equal(Number(dom.field('domesticPort').value), 8082);
+  await dom.role('editor').emit('submit'); assert.equal(writes.length, 1);
+  assert.equal(writes[0].services.find(item => item.name === '新网站').domesticPort, 8082);
+});
+
 test('add, edit, disable and delete use one revisioned config with distinct idempotency keys', async () => {
   let current = snapshot(), serial = 0; const writes = [];
   const request = async (path, options) => {
@@ -44,6 +81,32 @@ test('add, edit, disable and delete use one revisioned config with distinct idem
   }
   assert.deepEqual(writes.map(item => item.expectedRevision), [0, 1, 2, 3]); assert.equal(new Set(writes.map(item => item.requestId)).size, 4);
   assert.equal(writes[0].services[0].id, writes[2].services[0].id); assert.equal(writes[2].services[0].enabled, false); assert.deepEqual(writes[3].services, []);
+});
+
+test('remembered services render after restart but cannot supply online evidence or authorize writes', async () => {
+  const item = service(), requests = [];
+  const remembered = snapshot({ revision: 5, appliedRevision: 5, services: [item], appliedServices: [item],
+    gateway: { phase: 'ready' }, capabilities: { readOnly: true }, readState: { source: 'cache', readOnly: true, checkedAt: '2026-12-04T12:00:00Z' } });
+  const model = createServicesController({ request: async (_path, options) => { requests.push(options.method); return clone(remembered); } });
+  await model.load();
+  assert.equal(model.state.draft[0].name, item.name);
+  assert.deepEqual(serviceState(item, model.state.snapshot, model.state.draft), { kind: 'pending', label: '状态待核对' });
+  assert.equal(model.setServices([]), false); assert.equal(await model.save(), false);
+  await model.poll(); assert.deepEqual(requests, ['GET']);
+});
+
+test('losing access invalidates green memory state even when disk history is older, preserving newer drafts', async () => {
+  const item = service();
+  let current = snapshot({ revision: 5, appliedRevision: 5, services: [item], appliedServices: [item], gateway: { phase: 'ready' }, readState: { source: 'live', readOnly: false } });
+  const model = createServicesController({ request: async () => clone(current) });
+  await model.load(); model.setServices([service({ name: '尚未提交的编辑' })]);
+  current = snapshot({ revision: 3, readState: { source: 'cache', readOnly: true } });
+  await model.load();
+  assert.equal(model.state.snapshot.revision, 5); assert.equal(model.state.draft[0].name, '尚未提交的编辑');
+  assert.equal(serviceState(item, model.state.snapshot, model.state.draft).label, '状态待核对');
+  assert.equal(await model.save(), false);
+  current = snapshot({ revision: 5, appliedRevision: 5, services: [item], appliedServices: [item], readState: { source: 'live', readOnly: false } });
+  await model.load(); assert.equal(model.state.dirty, true); assert.equal(model.setServices([item]), true);
 });
 
 test('conflicting save and refresh preserve the draft until explicit discard', async () => {
@@ -130,6 +193,23 @@ test('a read during a pending write cannot consume the request before its PUT re
   assert.equal(model.state.draft[0].id, 'workspace');
 });
 
+test('losing the console connection keeps rows but invalidates live status and edits until a successful read', async () => {
+  const rule = service(); let disconnected = false;
+  const model = createServicesController({ request: async (_path, options) => {
+    assert.equal(options.method, 'GET');
+    if (disconnected) throw new Error('connection lost');
+    return snapshot({ revision: 2, appliedRevision: 2, services: [rule], appliedServices: [rule], gateway: { phase: 'ready' } });
+  } });
+  await model.load(); assert.equal(serviceState(rule, model.state.snapshot, model.state.draft).label, '已应用');
+  disconnected = true; await model.load();
+  assert.deepEqual(model.state.draft, [rule]);
+  assert.equal(serviceState(rule, model.state.snapshot, model.state.draft).label, '状态待核对');
+  assert.equal(model.setServices([]), false); assert.equal(await model.save(), false);
+  disconnected = false; await model.load();
+  assert.equal(serviceState(rule, model.state.snapshot, model.state.draft).label, '已应用');
+  assert.equal(model.setServices([]), true);
+});
+
 test('an old task response cannot replace a newer task loaded by refresh', async () => {
   let current = snapshot({ revision: 1, task: { taskId: 'old-task', status: 'running' } }), completePoll;
   const model = createServicesController({ request: async path => path.includes('/tasks/')
@@ -179,6 +259,8 @@ function domFixture() {
     closest() { return this.dataset.action ? this : null; }
     contains(target) { return all.includes(target); }
     focus() { this.focused = true; }
+    showModal() { this.open = true; }
+    close() { this.open = false; }
     querySelector(selector) { return selectors.get(selector); }
     querySelectorAll(selector) {
       if (selector === 'input,select') return all.filter(item => ['input', 'select'].includes(item.tagName));
@@ -234,6 +316,44 @@ test('refreshing a newer revision preserves an open editor but blocks overwritin
   await dom.root.emit('click', dom.action('cancel'));
   assert.equal(ui.edit(external), true); assert.equal(dom.role('form-save').disabled, false);
   assert.equal(Number(dom.field('domesticPort').value), 24000);
+});
+
+test('Demo edits and stop use the owned publication lifecycle without submitting an ordinary service list', async t => {
+  const dom = domFixture(), saves = [], stops = [];
+  const owned = service({ id: 'demo-owned', name: 'QP Tunnel Demo' });
+  let current = snapshot({ revision: 4, appliedRevision: 4, services: [owned], appliedServices: [owned] });
+  const ui = mountServices(dom.root, { session: { authenticated: true, canManage: true }, pollInterval: 60000,
+    request: async (_path, options) => { assert.equal(options.method, 'GET'); return clone(current); },
+    isManagedService: item => item.id === owned.id,
+    saveService: async (item, value) => { saves.push([clone(item), value.revision]); current = snapshot({ revision: 5, appliedRevision: 5, services: [item], appliedServices: [item] }); },
+    stopService: async item => { stops.push(item.id); current = snapshot({ revision: 6, appliedRevision: 6 }); } });
+  t.after(() => ui.destroy()); await ui.ready;
+  const actions = () => dom.role('list').children[0].children[2].children;
+  assert.deepEqual(actions().map(item => item.textContent), ['端口设置', '停止 Demo']);
+  await actions()[0].emit('click');
+  assert.equal(dom.role('editor-dialog').open, true);
+  for (const name of ['protocol', 'upstreamHost', 'scheme', 'enabled']) assert.equal(dom.field(name).disabled, true);
+  assert.equal(dom.field('upstreamPort').disabled, false);
+  dom.field('upstreamPort').value = '31234';
+  await dom.role('editor').emit('submit');
+  assert.equal(saves.length, 1); assert.equal(saves[0][0].upstream.port, 31234); assert.equal(saves[0][1], 4);
+  assert.equal(dom.role('editor-dialog').open, false);
+  await actions()[1].emit('click');
+  assert.deepEqual(stops, ['demo-owned']); assert.equal(ui.controller.state.snapshot.services.length, 0);
+});
+
+test('failed Demo lifecycle edit preserves input and displays the failure without claiming application', async t => {
+  const dom = domFixture(), owned = service({ id: 'demo-owned' });
+  const ui = mountServices(dom.root, { session: { authenticated: true, canManage: true }, pollInterval: 60000,
+    request: async () => snapshot({ services: [owned], appliedServices: [owned] }),
+    isManagedService: item => item.id === owned.id,
+    saveService: async () => { throw new Error('Demo 端口已被占用'); } });
+  t.after(() => ui.destroy()); await ui.ready; ui.edit(owned);
+  dom.field('upstreamPort').value = '31234'; await dom.role('editor').emit('submit');
+  assert.equal(dom.role('editor-dialog').open, true); assert.equal(dom.field('upstreamPort').value, '31234');
+  assert.match(dom.role('form-error').textContent, /端口已被占用/);
+  assert.equal(ui.controller.state.snapshot.appliedServices[0].upstream.port, owned.upstream.port);
+  assert.equal(ui.controller.state.saving, false);
 });
 
 test('a read-detected draft conflict displays its explanation even without an HTTP error', async t => {
@@ -394,17 +514,17 @@ test('older runtime keeps manual maintenance available and refuses null before a
   assert.equal(await model.save(), false); assert.equal(rejectedWrites.length, 0); assert.match(model.state.error, /高级设置.*更新网关组件/);
 });
 
-test('normal editor contains only name, business port and scope before its advanced disclosure', async () => {
+test('normal editor exposes business and public ports with protocol and access before advanced settings', async () => {
   const source = await readFile(new URL('../ui/services/services.js', import.meta.url), 'utf8');
   const form = source.slice(source.indexOf('<form class="sv-form"'), source.indexOf('<details class="sv-advanced"'));
-  assert.deepEqual([...form.matchAll(/name="([^"]+)"/g)].map(match => match[1]), ['name', 'upstreamPort', 'access']);
+  assert.deepEqual([...form.matchAll(/name="([^"]+)"/g)].map(match => match[1]), ['name', 'upstreamPort', 'protocol', 'access', 'domesticPort']);
 });
 
 test('mounted list renders server-controlled text safely and read-only accounts cannot edit', async t => {
   const dom = domFixture(); const item = service({ name: '<img src=x onerror=alert(1)>' });
   const ui = mountServices(dom.root, { session: { authenticated: true, canManage: true }, pollInterval: 60000, request: async () => snapshot({ services: [item], appliedServices: [item], task: { taskId: 'old', status: 'failed', events: [{ at: '2026-12-02T00:00:00Z', stage: 'gateway', level: 'error', message: '<script>secret()</script>' }] } }) });
   t.after(() => ui.destroy()); await ui.ready; assert.match(dom.role('list').textContent, /<img src=x onerror=alert\(1\)>/); assert.match(dom.role('log').textContent, /<script>secret\(\)<\/script>/);
-  assert.match(dom.role('list').textContent, /预留，未公网监听/);
+  assert.match(dom.role('list').textContent, /未开放公网端口/);
   const readonly = domFixture(); let reads = 0;
   const view = mountServices(readonly.root, { session: { authenticated: true, canManage: false }, request: async () => { reads++; return snapshot(); }, pollInterval: 60000 });
   t.after(() => view.destroy()); await view.ready; assert.equal(reads, 0); assert.equal(readonly.action('add').disabled, true); assert.match(readonly.role('session-message').textContent, /没有管理权限/);

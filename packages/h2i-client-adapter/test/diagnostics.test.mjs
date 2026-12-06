@@ -58,7 +58,7 @@ test('TLS, unavailable public entry and account denial have separate safe action
   const imported=importClientProfile((await fixture(t)).profile);
   for(const [fault,id,pattern] of [[{transport:Object.assign(new Error('raw-secret'),{code:'CERT_HAS_EXPIRED'})},'identity',/证书/],
     [{transport:Object.assign(new Error('raw-secret'),{code:'ENOTFOUND'})},'identity',/身份入口连接/],
-    [{tokenStatus:503},'identity',/服务器暂时/],[{tokenStatus:401},'account',/账号验证失败/],[{tokenStatus:403},'account',/服务器授权/]]){
+    [{tokenStatus:503},'identity',/服务器暂时/],[{tokenStatus:401},'account',/访问验证失败/],[{tokenStatus:403},'account',/服务器授权/]]){
     const s=harness(imported,t);Object.assign(s.faults,fault);await assert.rejects(s.client.login('admin','password'));
     assert.equal(s.step(id).status,'failed');assert.match(s.step(id).message,pattern);assert.ok(s.step(id).action);
     assert.equal(s.step(id==='identity'?'account':'identity').status,id==='identity'?'blocked':'passed');

@@ -7,6 +7,7 @@ import { sanitizeDiagnosticDetails } from './diagnostic-redaction.mjs';
 import { inspectLocal } from './preflight.mjs';
 import { SiteAccessHealth } from './site-access-health.mjs';
 import { nativeServicesRequest, validServiceTaskId } from './native-services-transport.mjs';
+import { ServiceViewCache } from './service-view-cache.mjs';
 
 class RuntimeRequestError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -79,6 +80,7 @@ export class RuntimeController {
   #siteAccessHealth;
   #adminOps;
   #upgradeOps;
+  #serviceView;
   constructor(state, runner, bundle, dependencies = {}) {
     this.state = state; this.runner = runner;
     this.bundle = bundle ? { coreDir: bundle.coreDir, postgresDir: bundle.postgresDir, wireguardDir: bundle.wireguardDir, dnsDir: bundle.dnsDir, openvpnDir: bundle.openvpnDir,
@@ -224,17 +226,10 @@ export class RuntimeController {
     saved ??= await this.state.profile();
     let phase = this.#phase || 'unprepared', prepared = false, matches = false, stopped = false, serviceRecord = false, service = null;
     let inspection = null;
-    let networkHealth = {status:'unknown',checkedAt:null,message:'等待后台服务检查访问链路。'};
+    let networkHealth = {status:'unknown',checkedAt:null,checking:false,stale:true,message:'尚无可确认的站点访问检查结果。'};
     if (this.#available && this.#reference) {
       try {
         const config = await this.#owned(); prepared = true; stopped = !this.#handle && await this.#stopped(config);
-        if(config.siteNetwork)try{
-          const health=await this.#ops.readStatus(join(config.profile.internal.dataDir,'network','applied-peers.json'));
-          const checkedAt=Date.parse(health.checkedAt),age=Date.now()-checkedAt;
-          if(health.schemaVersion===1&&health.deploymentId===config.profile.deploymentId&&Number.isFinite(age)&&age>=-1000&&age<=20000){
-            networkHealth=health.status==='applied'?this.#siteAccessHealth.snapshot(config):{status:'failed',checkedAt:health.checkedAt,message:'访问链路异常，正在重试。请检查公网服务器、隧道和 DNS 状态。'};
-          }else networkHealth={status:'unknown',checkedAt:null,message:'访问链路检查已过期，请检查后台服务是否运行。'};
-        }catch{/* Missing evidence is unknown, never healthy. */}
         serviceRecord = Boolean(config.serviceInstall);
         if (serviceRecord) try { service = await (await this.#services()).inspectInstalledWindowsService(this.#reference.configFile); }
         catch (error) { inspection = inspectionFailure(error); service = { installed: null, owned: false, state: 'Unknown', ready: false }; }
@@ -245,6 +240,15 @@ export class RuntimeController {
           phase = !recorded ? 'prepared' : recorded.state === 'stopped' ? 'stopped' : recorded.state === 'failed' ? 'failed' : 'unknown';
           if (serviceRecord) phase = service.ready ? 'service-ready' : service.installed && service.state === 'Stopped' ? 'service-stopped' : 'unknown';
         }
+        // SCM inspection can be slow. Evaluate evidence freshness afterwards,
+        // so a snapshot does not publish a pre-inspection freshness decision.
+        if(config.siteNetwork)try{
+          const health=await this.#ops.readStatus(join(config.profile.internal.dataDir,'network','applied-peers.json'));
+          const checkedAt=Date.parse(health.checkedAt),age=Date.now()-checkedAt;
+          if(health.schemaVersion===1&&health.deploymentId===config.profile.deploymentId&&Number.isFinite(age)&&age>=-1000&&age<=20000){
+            networkHealth=health.status==='applied'?this.#siteAccessHealth.snapshot(config):{status:'failed',checkedAt:health.checkedAt,checking:false,stale:false,message:'最近的网络应用检查未通过，请检查公网服务器、隧道和 DNS 状态。'};
+          }else networkHealth={status:'unknown',checkedAt:null,checking:false,stale:true,message:'后台网络检查记录已过期，请确认后台服务是否运行。'};
+        }catch{/* Missing evidence is unknown, never healthy. */}
       } catch (error) {
         phase = 'unknown'; inspection = inspectionFailure(error);
         service = { installed: null, owned: false, state: 'Unknown', ready: false };
@@ -328,13 +332,23 @@ export class RuntimeController {
     if (saved.revision !== body.expectedRevision) throw new ConflictError('配置已变化，请重新核对后读取管理令牌。');
     return operations.nativeAdminToken(config);
   }
-  async services() { const { config, operations } = await this.#adminContext(); return operations.requestServices(config, { method: 'GET' }); }
+  async services() {
+    this.#serviceView ??= new ServiceViewCache(this.state);
+    try {
+      const { config, saved, operations } = await this.#adminContext();
+      const snapshot = await operations.requestServices(config, { method: 'GET' });
+      return await this.#serviceView.live(saved, this.#reference, snapshot);
+    } catch (error) { return this.#serviceView.fallback(error); }
+  }
   async pairing(body) {
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !['action', 'expectedRevision'].includes(key))
-        || !['status', 'create', 'revoke'].includes(body.action) || !Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 1) throw requestError(400, '配对请求无效。');
+        || !['status', 'create', 'revoke', 'device-status', 'device-rotate', 'device-revoke'].includes(body.action) || !Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 1) throw requestError(400, '配对请求无效。');
     const { config, saved, operations } = await this.#adminContext();
     if (saved.revision !== body.expectedRevision) throw new ConflictError('配置已变化，请刷新后重新配对。');
-    return operations.requestServices(config, { resource: 'pairing', method: { status: 'GET', create: 'POST', revoke: 'DELETE' }[body.action], ...(body.action === 'create' ? { body: {} } : {}) });
+    const device=body.action.startsWith('device-');
+    const result=await operations.requestServices(config, { resource: 'pairing', method: { status: 'GET', create: 'POST', revoke: 'DELETE', 'device-status':'GET', 'device-rotate':'POST', 'device-revoke':'DELETE' }[body.action],
+      ...(device&&body.action!=='device-status'?{body:{schemaVersion:2,kind:'native-device'}}:body.action==='create'?{body:{}}:{}) });
+    return body.action==='device-status'?{...(result.deviceAccess??{available:false,active:false,ready:false,code:'DEVICE_ACCESS_UNAVAILABLE',message:'请升级后台后使用设备密码访问。'}),origin:result.origin,deviceCode:result.deviceCode}:result;
   }
   async serviceTask(id) {
     if (!validServiceTaskId(id)) throw requestError(400, '服务任务标识无效。');

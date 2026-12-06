@@ -9,7 +9,12 @@ export function smokeInvocation({ root, output, manifest, platform = process.pla
   let executable;
   if (manifest.kind === 'qp-tunnel-client-package') {
     const expected = packagingPlan({ platform: manifest.platform, arch: manifest.arch, mode: manifest.mode, hostPlatform: platform, hostArch: arch });
+    // Keep previously produced, exactly named packages inspectable after the display-name change.
+    if (manifest.productName === 'QP Tunnel Connect') {
+      for (const key of ['productName', 'executable', 'applicationRoot', 'appDirectory']) expected[key] = expected[key].replaceAll('QP Tunnel', 'QP Tunnel Connect');
+    }
     if (manifest.schemaVersion !== 1 || manifest.runtimeMode !== 'packaged' || manifest.sourceMode !== 'canonical-repository'
+        || manifest.productName !== expected.productName
         || manifest.executable !== expected.executable || manifest.applicationRoot !== expected.applicationRoot || manifest.appDirectory !== expected.appDirectory
         || !/^[a-f0-9]{64}$/.test(manifest.executableSha256)) throw new Error('Unexpected client package manifest');
     executable = expected.executable;

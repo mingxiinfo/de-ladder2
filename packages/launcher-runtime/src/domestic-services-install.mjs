@@ -9,7 +9,7 @@ import { publicCertificatePaths } from './domestic-certificate.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const invalid = () => Object.assign(new Error('Domestic 服务控制升级参数无效。'), { code: 'DOMESTIC_SERVICES_INSTALL_INVALID' });
-const changedFiles = ['peer-sync.py', 'peer-sync-base.py', 'services-policy.json', 'services-sync.py', 'network-start.sh', 'manifest.json', 'SHA256SUMS'];
+const changedFiles = ['peer-sync.py', 'peer-sync-base.py', 'services-policy.json', 'services-sync.py', 'network-start.sh', 'network-stop.sh', 'manifest.json', 'SHA256SUMS'];
 
 /** Administrator-only, one-time upgrade of the existing immutable owned release. Defaults to read-only planning. */
 export function buildDomesticServicesControllerInvocation(input, { apply = false, sshPath = 'ssh', platform = process.platform } = {}) {
@@ -21,6 +21,7 @@ export function buildDomesticServicesControllerInvocation(input, { apply = false
     internalAddress: p.network.internalAddress, domesticAddress: p.network.domesticAddress, clientSubnet: p.network.clientSubnet, wireguardPort: p.network.endpoint.port,
     profileHash: hash(JSON.stringify(p)), sshUser: p.domestic.ssh.user, site: p.network.site ?? null,
     publicHost: url.host, tlsName: `launcher.${p.access.dns.zone}`, reserved: serviceReservedPorts(p),
+    dnsPort: p.internal.ports.dns,
     publicCertificate: publicCertificatePaths(p, root),
     dispatcher: SERVICES_DISPATCHER, executor: SERVICES_EXECUTOR, restoreCommand: `/usr/bin/python3 -I -B ${root}/current/services-sync.py --restore` };
   const program = `EXPECTED = __import__('json').loads(__import__('base64').b64decode('${Buffer.from(JSON.stringify(settings)).toString('base64')}'))\n${SERVICES_UPGRADE_PROGRAM}`;
@@ -58,14 +59,16 @@ def materials(manifest,contents):
     base=contents['peer-sync-base.py'] if present else contents['peer-sync.py']
     policy={'schemaVersion':1,'capability':'services-v1','deploymentId':e['deploymentId'],'profileHash':e['profileHash'],
         'root':root,'suffix':suffix,'interface':iface,'siteInterface':'qpo-'+suffix if e['site'] else iface,
-        'internalAddress':e['internalAddress'],'domesticAddress':e['domesticAddress'],'publicHostname':e['hostname'],'publicHost':e['publicHost'],'tlsName':e['tlsName'],'publicCertificate':e['publicCertificate'],
+        'internalAddress':e['internalAddress'],'domesticAddress':e['domesticAddress'],'clientSubnet':e['clientSubnet'],'dnsPort':e['dnsPort'],'serviceAccess':'published-services','publicHostname':e['hostname'],'publicHost':e['publicHost'],'tlsName':e['tlsName'],'publicCertificate':e['publicCertificate'],
         'reserved':e['reserved'],'natPosition':2 if peer.get('dnsForwarding') else 1,'peerBaseHash':digest(base),'peerGate':{'chain':peer['gateChain'],'forward':peer['forwardChain'],'comment':peer['gateComment']}}
     extra={'peer-sync-base.py':base,'services-policy.json':encoded(policy),'services-sync.py':e['executor'].encode()}
     new=dict(contents)
     if present:
         require(contents['peer-sync.py']==e['dispatcher'].encode())
         existing=decoded(contents['services-policy.json'])
-        require({key:value for key,value in existing.items() if key!='publicCertificate'}=={key:value for key,value in policy.items() if key!='publicCertificate'})
+        additions={'publicCertificate','clientSubnet','dnsPort','serviceAccess'}
+        require({key:value for key,value in existing.items() if key not in additions}=={key:value for key,value in policy.items() if key not in additions})
+        require(all(existing.get(key,policy[key])==policy[key] for key in additions))
         require(existing.get('publicCertificate',e['publicCertificate'])==e['publicCertificate'])
         require(contents['network-start.sh'].endswith((e['restoreCommand']+'\n').encode()))
         new.update(extra)
@@ -74,6 +77,14 @@ def materials(manifest,contents):
         require(b'services-sync.py' not in contents['network-start.sh'])
         new['network-start.sh']=contents['network-start.sh']+(e['restoreCommand']+'\n').encode()
         new['peer-sync.py']=e['dispatcher'].encode();new.update(extra)
+    guard=e['restoreCommand'].replace('--restore','--guard')+'\n';block=e['restoreCommand'].replace('--restore','--block')+'\n'
+    start=new['network-start.sh'].decode();stop=new['network-stop.sh'].decode();apply="/bin/sh '"+root+"/current/network-apply.sh'\n"
+    require(start.count(apply)==1 and stop.startswith('#!/bin/sh\nset -eu\n'))
+    if guard not in start: start=start.replace(apply,guard+apply)
+    else: require(start.count(guard)==1 and guard+apply in start)
+    if block not in stop: stop=stop.replace('set -eu\n','set -eu\n'+block,1)
+    else: require(stop.count(block)==1 and stop.startswith('#!/bin/sh\nset -eu\n'+block))
+    new['network-start.sh']=start.encode();new['network-stop.sh']=stop.encode()
     for name in ['peer-sync.py','peer-sync-base.py','services-sync.py']: compile(new[name],name,'exec')
     updated=decoded(encoded(manifest))
     for row in updated['files']: row['sha256']=digest(new[row['name']])
@@ -98,6 +109,7 @@ def service_upgrade(root,release):
     if not state_file.exists(): return module,None,None,None
     raw=read_owned(state_file,0o600);p=module['policy']();state,config=module['load_state'](p)
     module['peer_gate'](p);module['check_hooks'](config)
+    if state.get('rendererVersion')==3: module['check_access'](p,state,config)
     return module,raw,state,config
 
 def publish_controller(root,manifest,contents,modes):
@@ -141,15 +153,21 @@ def install():
         trusted_link(current,old);changed=True;switch_current(root,target)
         stage='initialize'
         if service_before is None: command(['/usr/bin/python3','-I','-B',str(target/'services-sync.py'),'--restore'])
-        elif service_before.get('rendererVersion')!=2:
+        elif service_before.get('rendererVersion')!=3:
             p=services['policy']();desired=services['render'](p,service_before['services'],service_before['generation'])
-            require(desired['firewall']==service_config['firewall'])
-            previous_target=services['state_target'](service_before);published=services['publish'](service_before,desired)
-            services['trusted_link'](root/'services'/'current',previous_target);service_changed=True
+            previous_target=services['state_target'](service_before);service_changed=True
+            services['block_access'](p);services['ensure_access_guard'](p)
+            services['create_chains'](desired)
+            published=services['publish'](service_before,desired)
+            services['trusted_link'](root/'services'/'current',previous_target)
             services['switch'](root/'services'/'current',published)
             command(['/usr/sbin/nginx','-t']);command(['/usr/bin/systemctl','reload','nginx.service'])
-            services['atomic'](root/'services'/'state.json',services['compact']({**service_before,'rendererVersion':2}).encode())
-            services['load_state'](p);services['check_hooks'](desired)
+            services['detach'](service_config);services['unblock_access'](p);services['attach'](p,desired);services['check_hooks'](desired)
+            services['atomic'](root/'services'/'state.json',services['compact']({**service_before,'rendererVersion':3}).encode())
+            services['load_state'](p)
+            active={'__name__':'qpjoy_access_check','__file__':str(target/'services-sync.py')};exec(e['executor'],active)
+            active_policy=active['policy']();active_state,active_config=active['load_state'](active_policy)
+            active['peer_gate'](active_policy);active['check_hooks'](active_config);active['check_access'](active_policy,active_state,active_config)
         service_state(root);unchanged_services(before);trusted_link(current,target)
         stage='commit';new_receipt=dict(receipt);new_receipt['releaseId']=new_id;atomic_file(root/'receipt.json',encoded(new_receipt))
         record['status']='installed';atomic_file(journal,encoded(record));return 'installed',old_id,new_id,'complete'
@@ -159,8 +177,15 @@ def install():
             outcome='rollback-failed'
             try:
                 if service_changed:
+                    services['block_access'](p)
+                    services['detach'](desired)
                     services['switch'](root/'services'/'current',previous_target)
                     services['atomic'](root/'services'/'state.json',service_raw)
+                    # Retain the fixed deny tail even after reverting the old
+                    # public service hooks. This keeps the upgrade retryable
+                    # without restoring legacy broad client reachability.
+                    services['detach'](service_config)
+                    services['unblock_access'](p);services['attach'](p,service_config)
                 trusted_link(root/'current',root/'releases'/new_id);switch_current(root,old);atomic_file(root/'receipt.json',old_receipt)
                 if service_changed: command(['/usr/sbin/nginx','-t']);command(['/usr/bin/systemctl','reload','nginx.service'])
                 unchanged_services(before);outcome='rolled-back'

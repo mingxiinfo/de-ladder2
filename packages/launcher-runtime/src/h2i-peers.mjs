@@ -53,6 +53,7 @@ export async function reconcileH2iPeers(store,runtime,{domain,now=()=>new Date()
       const [user,access]=await users.get(lease.userId);
       if(user?.status!=='active'||user.appAccess?.deniedAppIds?.includes('mx-h2i')||access?.blocked!==false
         ||access.productId!=='mx-h2i'||access.userId!==lease.userId)continue;
+      if(user.nativeDevice&&(user.nativeDevice.deploymentId!==profile.deploymentId||!(Date.parse(user.nativeDevice.accessExpiresAt)>time.getTime())))continue;
       peers.push({publicKey:lease.publicKey,address:`${lease.leaseIp}/32`,userId:lease.userId,leaseId:lease.leaseId});
     }
     peers.sort((left,right)=>left.leaseId.localeCompare(right.leaseId)||left.publicKey.localeCompare(right.publicKey)||left.address.localeCompare(right.address));
